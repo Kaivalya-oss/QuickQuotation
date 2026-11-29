@@ -1,0 +1,82 @@
+"""Outgoing platform email (invitations now; quotations later).
+
+Backends:
+    memory  - kept in a list (tests)
+    console - logs the message to stdout (local development only; refused in production)
+    smtp    - a transactional email provider over SMTP with STARTTLS
+"""
+import asyncio
+import logging
+import smtplib
+from dataclasses import dataclass, field
+from email.message import EmailMessage
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from qq.settings import BACKEND_DIR, get_settings
+
+log = logging.getLogger("qq.mail")
+
+
+class MailSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+    backend: str = Field("console", alias="EMAIL_BACKEND")
+    from_address: str = Field("QuickQuotation <no-reply@quickquotation.invalid>", alias="EMAIL_FROM_ADDRESS")
+    smtp_host: str = Field("", alias="EMAIL_SMTP_HOST")
+    smtp_port: int = Field(587, alias="EMAIL_SMTP_PORT")
+    smtp_user: str = Field("", alias="EMAIL_SMTP_USER")
+    smtp_password: SecretStr = Field(SecretStr(""), alias="EMAIL_API_KEY")
+    app_base_url: str = Field("http://localhost:5173", alias="APP_BASE_URL")
+
+
+@dataclass
+class Mail:
+    to: str
+    subject: str
+    text: str
+    attachments: list[tuple[str, bytes, str]] = field(default_factory=list)  # (filename, data, mime type)
+
+
+SENT: list[Mail] = []  # memory backend
+
+
+def mail_settings() -> MailSettings:
+    return MailSettings()
+
+
+async def send(mail: Mail) -> None:
+    cfg = mail_settings()
+    if cfg.backend == "memory":
+        SENT.append(mail)
+        return
+    if cfg.backend == "console":
+        if get_settings().is_production:
+            raise RuntimeError("The console email backend can't be used in production")
+        log.warning("EMAIL to=%s subject=%s\n%s", mail.to, mail.subject, mail.text)
+        return
+    await asyncio.to_thread(_smtp_send, cfg, mail)
+
+
+def _smtp_send(cfg: MailSettings, mail: Mail) -> None:
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = cfg.from_address, mail.to, mail.subject
+    msg.set_content(mail.text)
+    for filename, data, mime in mail.attachments:
+        maintype, subtype = mime.split("/", 1)
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=20) as smtp:
+        smtp.starttls()
+        if cfg.smtp_user:
+            smtp.login(cfg.smtp_user, cfg.smtp_password.get_secret_value())
+        smtp.send_message(msg)
+
+
+def invitation_mail(to: str, showroom: str, role: str, token: str) -> Mail:
+    link = f"{mail_settings().app_base_url}/showroom/invite?token={token}"
+    role_name = {"OWNER": "Owner", "HEAD_OF_SALES": "Head of Sales", "SALESPERSON": "Salesperson"}[role]
+    hours = get_settings().invitation_ttl_hours
+    return Mail(to=to, subject=f"You're invited to {showroom} on QuickQuotation", text=(
+        f"You've been invited to join {showroom} on QuickQuotation as {role_name}.\n\n"
+        f"Accept the invitation and set your password here:\n{link}\n\n"
+        f"The link works once and expires in {hours} hours. If you weren't expecting this, ignore this email."))

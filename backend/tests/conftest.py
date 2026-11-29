@@ -4,8 +4,9 @@ import subprocess
 import sys
 import uuid
 
-os.environ.update(CONTROL_DB_NAME="qq_control_test", DB_NULLPOOL="1", APP_ENV="test",
-                  EXPOSE_INVITATION_TOKEN_IN_RESPONSE="1", SECRETS_DIR="/tmp/qq-test-secrets")
+os.environ.update(CONTROL_DB_NAME="qq_control_test", DB_NULLPOOL="1", APP_ENV="test", EMAIL_BACKEND="memory",
+                  EXPOSE_INVITATION_TOKEN_IN_RESPONSE="1", SECRETS_DIR="/tmp/qq-test-secrets",
+                  SHOWROOM_DB_PREFIX="qq_srt_")
 
 import pyotp  # noqa: E402
 import pytest  # noqa: E402
@@ -13,7 +14,9 @@ import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
+from qq import mail  # noqa: E402
 from qq.apps import create_admin_app, create_showroom_app  # noqa: E402
+from qq.showroom.tenant_db import dispose_all  # noqa: E402
 from qq.control.db import control_sessionmaker  # noqa: E402
 from qq.control.models import ControlBase, Tenant, TenantMembership, UserAccount  # noqa: E402
 from qq.security import hash_password  # noqa: E402
@@ -21,7 +24,28 @@ from qq.security import hash_password  # noqa: E402
 PASSWORD = "correct-horse-battery-staple"
 
 
+async def _drop_test_showroom_databases():
+    """Drops databases and roles the provisioner made for earlier test runs (prefix qq_srt_ only)."""
+    import asyncpg
+
+    from qq.provisioning.worker import _admin_dsn
+
+    conn = await asyncpg.connect(**_admin_dsn())
+    try:
+        for (name,) in await conn.fetch("SELECT datname FROM pg_database WHERE datname LIKE 'qq!_srt!_%' ESCAPE '!'"):
+            await conn.execute(f'SET ROLE "{name}_owner"')
+            await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+            await conn.execute("RESET ROLE")
+        for (name,) in await conn.fetch("SELECT rolname FROM pg_roles WHERE rolname LIKE 'qq!_srt!_%' ESCAPE '!'"):
+            await conn.execute(f'DROP ROLE IF EXISTS "{name}"')
+    finally:
+        await conn.close()
+
+
 def pytest_sessionstart(session):
+    import asyncio
+
+    asyncio.run(_drop_test_showroom_databases())
     env = {**os.environ, "QQ_CONTROL_DB_OVERRIDE": "qq_control_test"}
     for args in (["downgrade", "base"], ["upgrade", "head"]):
         subprocess.run([sys.executable, "-m", "alembic", "-c", "alembic_control.ini", *args], check=True, env=env)
@@ -33,7 +57,9 @@ async def _clean():
     async with control_sessionmaker()() as s:
         await s.execute(text(f"TRUNCATE {tables} CASCADE"))
         await s.commit()
+    mail.SENT.clear()
     yield
+    await dispose_all()
 
 
 @pytest_asyncio.fixture
@@ -87,3 +113,20 @@ def totp_code(secret: str, offset_steps: int = 0) -> str:
 
     totp = pyotp.TOTP(secret)
     return totp.generate_otp(int(time.time()) // 30 + offset_steps)
+
+
+ADMIN_EMAIL = "admin@example.com"
+
+
+async def admin_token(admin) -> str:
+    """Creates and enrols the Platform Admin; returns an access token."""
+    from qq.admin.bootstrap import create_platform_admin
+
+    async with control_sessionmaker()() as s:
+        await create_platform_admin(s, ADMIN_EMAIL, PASSWORD)
+    r = await admin.post("/api/v1/admin/auth/login", json={"email": ADMIN_EMAIL, "password": PASSWORD})
+    enroll = r.json()["data"]["enroll_token"]
+    r = await admin.post("/api/v1/admin/auth/mfa/enroll/start", json={"enroll_token": enroll})
+    secret = r.json()["data"]["secret_display"]
+    r = await admin.post("/api/v1/admin/auth/mfa/enroll/confirm", json={"enroll_token": enroll, "code": totp_code(secret)})
+    return r.json()["data"]["access_token"]

@@ -1,0 +1,154 @@
+"""Plan entitlements: which features and limits a showroom has, resolved centrally and denied by default.
+
+Kinds:
+    CORE        always available to an open showroom (part of every plan)
+    RESTRICTED  available only when the showroom's plan grants it (default: denied)
+    LIMIT       a number; the plan's value when the subscription is in good standing, otherwise the base
+
+Code checks keys, never plan names. A plan can make a feature available to the showroom; the caller's role
+still decides who may use it.
+"""
+from dataclasses import dataclass, field
+from enum import Enum
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from qq.control.models import PlanEntitlement, Subscription, Tenant
+from qq.errors import forbidden
+
+
+class Kind(str, Enum):
+    CORE = "CORE"
+    RESTRICTED = "RESTRICTED"
+    LIMIT = "LIMIT"
+
+
+@dataclass(frozen=True)
+class Feature:
+    key: str
+    kind: Kind
+    label: str
+    base: int | bool = False
+    maximum: int = 1_000_000
+
+
+CATALOGUE: dict[str, Feature] = {f.key: f for f in (
+    # Basic plan content: CORE, so every open showroom has it.
+    Feature("quotations.core", Kind.CORE, "Quotations with price breakdown and discounts", True),
+    Feature("quotations.comparison", Kind.CORE, "Two-vehicle comparison", True),
+    Feature("quotations.print", Kind.CORE, "Printing and PDF download", True),
+    Feature("quotations.history", Kind.CORE, "Quotation history", True),
+    Feature("pdf.standard_templates", Kind.CORE, "Standard PDF templates and basic branding", True),
+    Feature("reminders.in_app", Kind.CORE, "In-app follow-up reminders", True),
+    Feature("reports.salesperson_activity", Kind.CORE, "Salesperson activity reports", True),
+    # Sharing: granted per plan, with monthly allowances.
+    Feature("comm.whatsapp", Kind.RESTRICTED, "Send quotations by WhatsApp"),
+    Feature("comm.email", Kind.RESTRICTED, "Send quotations by email"),
+    # Intermediate and Advanced content.
+    Feature("pdf.advanced_branding", Kind.RESTRICTED, "Advanced PDF branding and layouts"),
+    Feature("pdf.custom_template", Kind.RESTRICTED, "Custom PDF template"),
+    Feature("reminders.configurable", Kind.RESTRICTED, "Configurable reminder intervals"),
+    Feature("reminders.customer", Kind.RESTRICTED, "Automatic reminders to customers"),
+    Feature("leads.inactivity_detection", Kind.RESTRICTED, "Lead inactivity detection"),
+    Feature("reports.unattended_leads", Kind.RESTRICTED, "Unattended-lead reports"),
+    Feature("leads.auto_escalation", Kind.RESTRICTED, "Automatic lead escalation"),
+    Feature("analytics.performance_comparison", Kind.RESTRICTED, "Performance comparison"),
+    Feature("analytics.conversion_funnel", Kind.RESTRICTED, "Conversion funnel analytics"),
+    Feature("analytics.response_time", Kind.RESTRICTED, "Response-time tracking"),
+    Feature("analytics.followup_effectiveness", Kind.RESTRICTED, "Follow-up effectiveness reports"),
+    Feature("support.priority", Kind.RESTRICTED, "Priority support"),
+    # Limits.
+    Feature("team.max_staff", Kind.LIMIT, "Staff (Heads of Sales and Salespersons)", 5, 10_000),
+    Feature("comm.whatsapp_monthly_messages", Kind.LIMIT, "WhatsApp messages per month", 0),
+    Feature("comm.email_monthly_messages", Kind.LIMIT, "Quotation emails per month", 0),
+)}
+
+# Subscription states in which the plan's grants apply. Otherwise the showroom gets CORE features and base limits.
+GOOD_STANDING = ("ACTIVE", "PAST_DUE", "GRACE")
+
+
+@dataclass
+class Entitlements:
+    plan_code: str | None
+    standing: str  # ACTIVE, GRACE, READ_ONLY, SUSPENDED, NONE
+    features: dict[str, bool] = field(default_factory=dict)
+    limits: dict[str, int] = field(default_factory=dict)
+
+    def allows(self, key: str) -> bool:
+        return self.features.get(key, False)
+
+    def limit(self, key: str) -> int:
+        return self.limits[key]
+
+    def as_dict(self) -> dict:
+        return {"plan_code": self.plan_code, "standing": self.standing, "features": self.features,
+                "limits": self.limits}
+
+
+def standing_of(tenant: Tenant, sub: Subscription | None) -> str:
+    if tenant.status in ("SUSPENDED", "CLOSED"):
+        return "SUSPENDED"
+    if sub is None or sub.status == "PENDING":
+        return "NONE"
+    if sub.status == "CANCELLED":
+        return "READ_ONLY"
+    return "GRACE" if sub.status in ("PAST_DUE", "GRACE") else "ACTIVE"
+
+
+def compute(tenant: Tenant, sub: Subscription | None, grants: dict[str, object]) -> Entitlements:
+    standing = standing_of(tenant, sub)
+    plan_applies = sub is not None and sub.status in GOOD_STANDING and standing != "SUSPENDED"
+    result = Entitlements(plan_code=sub.plan_code if sub else None, standing=standing)
+    for key, feature in CATALOGUE.items():
+        granted = grants.get(key) if plan_applies else None
+        if feature.kind == Kind.LIMIT:
+            result.limits[key] = int(granted) if isinstance(granted, (int, float)) and not isinstance(granted, bool) \
+                else int(feature.base)
+        elif feature.kind == Kind.CORE:
+            result.features[key] = True
+        else:
+            result.features[key] = granted is True
+    return result
+
+
+async def resolve(session: AsyncSession, tenant: Tenant) -> Entitlements:
+    sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant.id))).scalar_one_or_none()
+    grants = {}
+    if sub is not None:
+        rows = await session.execute(select(PlanEntitlement.feature_key, PlanEntitlement.value)
+                                     .where(PlanEntitlement.plan_code == sub.plan_code))
+        grants = dict(rows.tuples().all())
+    return compute(tenant, sub, grants)
+
+
+def validate_grants(features: dict[str, object]) -> dict[str, object]:
+    """Checks a plan's grants against the catalogue. Unknown keys and wrong types are refused."""
+    from qq.errors import AppError
+
+    errors, clean = [], {}
+    for key, value in features.items():
+        feature = CATALOGUE.get(key)
+        if feature is None:
+            errors.append({"loc": ["body", "features", key], "msg": "Unknown feature", "type": "value_error"})
+        elif feature.kind == Kind.CORE:
+            errors.append({"loc": ["body", "features", key], "msg": "Included in every plan", "type": "value_error"})
+        elif feature.kind == Kind.LIMIT:
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= feature.maximum:
+                errors.append({"loc": ["body", "features", key],
+                               "msg": f"Must be a whole number from 0 to {feature.maximum}", "type": "value_error"})
+            else:
+                clean[key] = value
+        elif not isinstance(value, bool):
+            errors.append({"loc": ["body", "features", key], "msg": "Must be true or false", "type": "value_error"})
+        else:
+            clean[key] = value
+    if errors:
+        raise AppError("VALIDATION_ERROR", "Some entitlements are invalid.", 422, errors)
+    return clean
+
+
+def require(entitlements: Entitlements, key: str) -> None:
+    if not entitlements.allows(key):
+        raise forbidden(f"{CATALOGUE[key].label} isn't included in your plan.", "PLAN_FEATURE_NOT_INCLUDED",
+                        {"feature": key})

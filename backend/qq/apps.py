@@ -51,14 +51,20 @@ def _base(title: str) -> FastAPI:
 
 def create_showroom_app() -> FastAPI:
     app = _base("QuickQuotation API")
+    from qq.showroom import team
+
     app.include_router(showroom_auth.router, prefix="/api/v1/showroom")
+    app.include_router(team.router, prefix="/api/v1/showroom")
     return app
 
 
 def create_admin_app() -> FastAPI:
     app = _base("QuickQuotation Platform Admin API")
     router = APIRouter(prefix="/api/v1/admin")
+    from qq.admin import showrooms
+
     router.include_router(admin_auth.router)
+    router.include_router(showrooms.router)
 
     @router.get("/me")
     async def me(ctx: admin_auth.AdminContext = Depends(admin_auth.current_admin)):
