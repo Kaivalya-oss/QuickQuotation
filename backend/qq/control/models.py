@@ -281,3 +281,27 @@ class LegalIdentityChangeRequest(ControlBase):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
+
+
+# ---------- message usage (Tier 1: the showroom's monthly allowance) ----------
+
+class TenantMessageUsage(ControlBase):
+    """One row per showroom, channel and IST month. The row is locked to serialise sends against the allowance;
+    the counts are a cache of the showroom's own outbound_messages, which are the source of truth."""
+    __tablename__ = "tenant_message_usage"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "channel", "period_key", name="uq_tenant_message_usage"),
+        CheckConstraint("channel IN ('EMAIL','WHATSAPP')", name="ck_tenant_message_usage_channel"),
+        CheckConstraint("messages_reserved >= 0 AND messages_consumed >= 0 AND messages_failed >= 0",
+                        name="ck_tenant_message_usage_non_negative"),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    channel: Mapped[str] = mapped_column(String(10), nullable=False)
+    period_key: Mapped[str] = mapped_column(String(7), nullable=False)
+    messages_limit: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    messages_reserved: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    messages_consumed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    messages_failed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()

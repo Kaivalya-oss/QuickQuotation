@@ -58,6 +58,10 @@ async def _clean():
         await s.execute(text(f"TRUNCATE {tables} CASCADE"))
         await s.commit()
     mail.SENT.clear()
+    from qq.messaging.providers import MEMORY_EMAIL, SANDBOX_WHATSAPP
+
+    MEMORY_EMAIL.reset()
+    SANDBOX_WHATSAPP.reset()
     yield
     await dispose_all()
 

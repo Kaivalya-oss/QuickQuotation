@@ -59,6 +59,10 @@ def create_showroom_app() -> FastAPI:
 
     app.include_router(legal.router, prefix="/api/v1/showroom")
     app.include_router(branding.router, prefix="/api/v1/showroom")
+    from qq.showroom import messaging_routes
+
+    app.include_router(messaging_routes.usage_router, prefix="/api/v1/showroom")
+    app.include_router(messaging_routes.router, prefix="/api/v1")
     from qq.showroom import catalogue_routes, customers, follow_ups, leads, notifications, quotations, reports, test_rides
 
     for module in (catalogue_routes, customers, quotations, leads, follow_ups, test_rides, notifications, reports):
