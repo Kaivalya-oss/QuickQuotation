@@ -1,0 +1,45 @@
+# Local development and test database for QuickQuotation only.
+# Project name "qq" keeps it apart from every other stack on this machine.
+# Usage: docker compose -p qq -f docker-compose.dev.yml --env-file backend/.env up -d
+name: qq
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: qq_superuser
+      POSTGRES_PASSWORD: ${QQ_DEV_SUPERUSER_PASSWORD:?set QQ_DEV_SUPERUSER_PASSWORD in backend/.env}
+      POSTGRES_DB: postgres
+      QQ_CONTROL_PASSWORD: ${QQ_DEV_CONTROL_PASSWORD:?}
+      QQ_PROVISIONER_PASSWORD: ${QQ_DEV_PROVISIONER_PASSWORD:?}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - qq_pgdata:/var/lib/postgresql/data
+      - ./infra/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qq_superuser -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs migrations, tests and scripts: docker compose -p qq -f docker-compose.dev.yml --env-file backend/.env run --rm tools <cmd>
+  tools:
+    profiles: ["tools"]
+    build:
+      context: ./backend
+      args: { DEV: "1" }
+    image: quickquotation-backend:dev
+    env_file: ./backend/.env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      SECRETS_DIR: /app/.secrets
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  qq_pgdata:

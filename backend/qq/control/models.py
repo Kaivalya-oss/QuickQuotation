@@ -1,0 +1,240 @@
+"""Control-plane tables: platform records only. No customer, vehicle, quotation or lead data lives here,
+and no database password: tenant_databases holds references into the secrets store."""
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import (ARRAY, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer,
+                        Numeric, String, Text, UniqueConstraint, func, text)
+from sqlalchemy.dialects.postgresql import CITEXT, JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class ControlBase(DeclarativeBase):
+    pass
+
+
+def _pk() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False)
+
+
+def _updated() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp(),
+                         onupdate=func.clock_timestamp(), nullable=False)
+
+
+# ---------- accounts and sessions ----------
+
+class UserAccount(ControlBase):
+    __tablename__ = "user_accounts"
+    __table_args__ = (CheckConstraint("status IN ('ACTIVE','LOCKED','DISABLED')", name="ck_user_accounts_status"),)
+    id: Mapped[uuid.UUID] = _pk()
+    email: Mapped[str] = mapped_column(CITEXT, unique=True, nullable=False)
+    full_name: Mapped[str | None] = mapped_column(Text)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="ACTIVE")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class UserSession(ControlBase):
+    """One sign-in. Refresh tokens rotate within it; reusing a spent refresh token revokes the session."""
+    __tablename__ = "user_sessions"
+    __table_args__ = (Index("idx_user_sessions_lookup", "user_id", "tenant_id",
+                            postgresql_where=text("revoked_at IS NULL")),)
+    id: Mapped[uuid.UUID] = _pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = _created()
+    last_refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[str | None] = mapped_column(String(40))
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(255))
+
+
+class PlatformAdmin(ControlBase):
+    """Exactly one row, enforced by the unique, always-true singleton_guard."""
+    __tablename__ = "platform_admin"
+    __table_args__ = (CheckConstraint("singleton_guard = TRUE", name="ck_platform_admin_singleton"),)
+    id: Mapped[uuid.UUID] = _pk()
+    singleton_guard: Mapped[bool] = mapped_column(Boolean, unique=True, nullable=False, server_default=text("TRUE"))
+    email: Mapped[str] = mapped_column(CITEXT, unique=True, nullable=False)
+    full_name: Mapped[str | None] = mapped_column(Text)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    mfa_secret_encrypted: Mapped[str | None] = mapped_column(Text)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
+    mfa_last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    recovery_code_hashes: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="ACTIVE")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class AdminSession(ControlBase):
+    __tablename__ = "admin_sessions"
+    id: Mapped[uuid.UUID] = _pk()
+    admin_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("platform_admin.id", ondelete="CASCADE"), nullable=False)
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = _created()
+    last_refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    mfa_verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[str | None] = mapped_column(String(40))
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(255))
+
+
+class LoginThrottle(ControlBase):
+    """Failed sign-ins per key ("acct:<email>", "ip:<addr>", "admin:<email>"); locks after too many."""
+    __tablename__ = "login_throttle"
+    key: Mapped[str] = mapped_column(String(320), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = _updated()
+
+
+# ---------- showrooms and membership ----------
+
+class Tenant(ControlBase):
+    __tablename__ = "tenants"
+    __table_args__ = (CheckConstraint("status IN ('PROVISIONING','AWAITING_OWNER','ACTIVE','SUSPENDED','CLOSED')",
+                                      name="ck_tenants_status"),)
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="PROVISIONING")
+    suspended_reason: Mapped[str | None] = mapped_column(Text)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class TenantMembership(ControlBase):
+    __tablename__ = "tenant_memberships"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "email", name="uq_tenant_membership_email"),
+        CheckConstraint("role IN ('OWNER','HEAD_OF_SALES','SALESPERSON')", name="ck_tenant_membership_role"),
+        CheckConstraint("status IN ('INVITED','ACTIVE','DEACTIVATED')", name="ck_tenant_membership_status"),
+        Index("idx_tenant_memberships_staff", "tenant_id", "role", "status",
+              postgresql_where=text("role IN ('HEAD_OF_SALES','SALESPERSON')")),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="CASCADE"))
+    email: Mapped[str] = mapped_column(CITEXT, nullable=False)
+    role: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="INVITED")
+    invitation_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    invitation_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="SET NULL"))
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deactivated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class TenantDatabase(ControlBase):
+    __tablename__ = "tenant_databases"
+    __table_args__ = (CheckConstraint(
+        "state IN ('REQUESTED','SECRETS_STORED','ROLES_CREATED','DATABASE_CREATED','PRIVILEGES_SET',"
+        "'MIGRATED','READY','FAILED')", name="ck_tenant_databases_state"),)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    cluster_ref: Mapped[str] = mapped_column(String(60), nullable=False)
+    database_name: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
+    owner_role_name: Mapped[str] = mapped_column(String(63), nullable=False)
+    runtime_role_name: Mapped[str] = mapped_column(String(63), nullable=False)
+    runtime_secret_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    owner_secret_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    state: Mapped[str] = mapped_column(String(30), nullable=False, server_default="REQUESTED")
+    failed_at_state: Mapped[str | None] = mapped_column(String(30))
+    schema_version: Mapped[str | None] = mapped_column(String(64))
+    last_error_code: Mapped[str | None] = mapped_column(String(60))
+    provisioning_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+# ---------- plans, entitlements and subscriptions ----------
+
+class Plan(ControlBase):
+    __tablename__ = "plans"
+    __table_args__ = (CheckConstraint("price >= 0", name="ck_plans_price"),)
+    id: Mapped[uuid.UUID] = _pk()
+    code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="INR")
+    description: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class PlanEntitlement(ControlBase):
+    __tablename__ = "plan_entitlements"
+    plan_code: Mapped[str] = mapped_column(ForeignKey("plans.code", ondelete="CASCADE", onupdate="CASCADE"),
+                                           primary_key=True)
+    feature_key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class Subscription(ControlBase):
+    __tablename__ = "subscriptions"
+    __table_args__ = (CheckConstraint("status IN ('PENDING','ACTIVE','PAST_DUE','GRACE','CANCELLED')",
+                                      name="ck_subscriptions_status"),)
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), unique=True,
+                                                 nullable=False)
+    plan_code: Mapped[str] = mapped_column(ForeignKey("plans.code", onupdate="CASCADE"), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="PENDING")
+    current_period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    grace_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class SubscriptionEvent(ControlBase):
+    __tablename__ = "subscription_events"
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False,
+                                                 index=True)
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)  # PLAN_CHANGED, STATUS_CHANGED
+    old_value: Mapped[str | None] = mapped_column(String(60))
+    new_value: Mapped[str | None] = mapped_column(String(60))
+    actor: Mapped[str] = mapped_column(String(80), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+# ---------- platform audit ----------
+
+class PlatformAuditLog(ControlBase):
+    """Append-only. Never holds secrets or customer data."""
+    __tablename__ = "platform_audit_log"
+    id: Mapped[uuid.UUID] = _pk()
+    actor_type: Mapped[str] = mapped_column(String(10), nullable=False)  # ADMIN, USER, SYSTEM
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    action: Mapped[str] = mapped_column(String(60), nullable=False)
+    target_type: Mapped[str | None] = mapped_column(String(40))
+    target_id: Mapped[str | None] = mapped_column(String(64))
+    summary: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict | None] = mapped_column(JSONB)
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()

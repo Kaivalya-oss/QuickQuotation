@@ -1,0 +1,76 @@
+"""The two API processes. They share code but run separately, on separate origins:
+
+    uvicorn qq.apps:showroom_app   # showroom app: accounts + business data
+    uvicorn qq.apps:admin_app      # Platform Admin app
+"""
+from fastapi import APIRouter, Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.requests import Request
+
+from qq.admin import auth as admin_auth
+from qq.errors import install_error_handlers, ok
+from qq.settings import get_settings
+from qq.showroom import auth as showroom_auth
+
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
+    "Cache-Control": "no-store",
+}
+
+
+def _base(title: str) -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(title=title, docs_url=None if settings.is_production else "/docs", redoc_url=None,
+                  openapi_url=None if settings.is_production else "/openapi.json")
+    install_error_handlers(app)
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    if origins:
+        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True,
+                           allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                           allow_headers=["Authorization", "Content-Type", "If-Match", "X-CSRF-Token"],
+                           expose_headers=["ETag", "Content-Disposition", "Retry-After"])
+
+    @app.middleware("http")
+    async def _headers(request: Request, call_next):
+        response = await call_next(request)
+        for key, value in _SECURITY_HEADERS.items():
+            response.headers.setdefault(key, value)
+        if settings.is_production:
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
+
+    @app.get("/health")
+    async def health():
+        return ok({"status": "ok"})
+
+    return app
+
+
+def create_showroom_app() -> FastAPI:
+    app = _base("QuickQuotation API")
+    app.include_router(showroom_auth.router, prefix="/api/v1/showroom")
+    return app
+
+
+def create_admin_app() -> FastAPI:
+    app = _base("QuickQuotation Platform Admin API")
+    router = APIRouter(prefix="/api/v1/admin")
+    router.include_router(admin_auth.router)
+
+    @router.get("/me")
+    async def me(ctx: admin_auth.AdminContext = Depends(admin_auth.current_admin)):
+        return ok({"id": str(ctx.admin_id), "email": ctx.email, "mfa_enabled": True})
+
+    app.include_router(router)
+    return app
+
+
+def __getattr__(name: str):  # lazy, so importing this module doesn't need configuration
+    if name == "showroom_app":
+        return create_showroom_app()
+    if name == "admin_app":
+        return create_admin_app()
+    raise AttributeError(name)
