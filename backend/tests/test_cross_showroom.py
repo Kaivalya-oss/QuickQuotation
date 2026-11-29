@@ -113,3 +113,50 @@ async def test_team_routes_refuse_another_showrooms_members(admin, showroom):
     assert mid not in {m["id"] for m in a_members}
     # B's member is still active and signed in.
     assert (await showroom.get(f"{S}/me", headers=H(b.member["access_token"]))).status_code == 200
+
+
+async def test_leads_follow_ups_test_rides_and_notifications_are_isolated(admin, showroom):
+    """Showroom A, holding showroom B's lead, follow-up, test-ride and notification ids, gets 404 everywhere."""
+    from tests.test_follow_ups import F, at
+    from tests.test_leads import L, new_lead, team
+    from tests.test_test_rides import T
+
+    tok = await admin_token(admin)
+    a = await team(admin, showroom, tok)
+    b = await team(admin, showroom, tok)
+    lead = await new_lead(showroom, b.owner, b.customer["id"], assigned_to=b.sp1["mid"])
+    fu = (await showroom.post(F, headers=H(b.owner), json={"lead_id": lead["id"], "scheduled_at": at(5),
+                                                           "type": "CALL"})).json()["data"]
+    tr = (await showroom.post(T, headers=H(b.owner), json={"customer_id": b.customer["id"], "variant_id": b.std["id"],
+                                                           "scheduled_at": at(5), "lead_id": lead["id"]})).json()["data"]
+    note = (await showroom.get("/api/v1/notifications", headers=H(b.sp1["tok"]))).json()["data"]["items"][0]
+    attempts = [
+        ("GET", f"{L}/{lead['id']}", None), ("PUT", f"{L}/{lead['id']}", {"notes": "x"}),
+        ("PUT", f"{L}/{lead['id']}/assign", {"assigned_to": a.sp1["mid"]}),
+        ("PUT", f"{L}/{lead['id']}/status", {"to_status": "LOST"}), ("GET", f"{L}/{lead['id']}/activity", None),
+        ("POST", f"{L}/{lead['id']}/quotations", {"quotation_id": lead["id"]}),
+        ("GET", f"{F}/{fu['id']}", None), ("POST", f"{F}/{fu['id']}/complete", {"outcome": "x"}),
+        ("POST", f"{F}/{fu['id']}/cancel", {}), ("POST", f"{F}/{fu['id']}/reschedule", {"scheduled_at": at(9)}),
+        ("POST", f"{F}/{fu['id']}/missed", {}), ("GET", f"{F}/{fu['id']}/history", None),
+        ("GET", f"{T}/{tr['id']}", None), ("POST", f"{T}/{tr['id']}/confirm", {}),
+        ("POST", f"{T}/{tr['id']}/cancel", {}), ("POST", f"{T}/{tr['id']}/complete", {"outcome": "x"}),
+        ("POST", f"{T}/{tr['id']}/reschedule", {"scheduled_at": at(9)}), ("GET", f"{T}/{tr['id']}/history", None),
+        ("POST", f"/api/v1/notifications/{note['id']}/read", None),
+    ]
+    for method, path, body in attempts:
+        r = await showroom.request(method, path, headers=H(a.owner), json=body)
+        assert r.status_code == 404, (method, path, r.status_code, r.text)
+    # Using B's ids inside A's own records fails too.
+    r = await showroom.post(F, headers=H(a.owner), json={"lead_id": lead["id"], "scheduled_at": at(5), "type": "CALL"})
+    assert r.status_code == 404
+    r = await showroom.post(T, headers=H(a.owner), json={"customer_id": a.customer["id"], "variant_id": a.std["id"],
+                                                         "scheduled_at": at(5), "lead_id": lead["id"]})
+    assert r.status_code == 404
+    r = await showroom.post(L, headers=H(a.owner), json={"customer_id": a.customer["id"], "assigned_to": b.sp1["mid"]})
+    assert r.status_code == 422
+    for path in (L, F, T):
+        assert (await showroom.get(path, headers=H(a.owner))).json()["data"]["total"] == 0
+    # B's records are untouched.
+    assert (await showroom.get(f"{L}/{lead['id']}", headers=H(b.owner))).json()["data"]["status"] == "NEW"
+    assert (await showroom.get(f"{F}/{fu['id']}", headers=H(b.owner))).json()["data"]["status"] == "SCHEDULED"
+    assert (await showroom.get(f"{T}/{tr['id']}", headers=H(b.owner))).json()["data"]["status"] == "REQUESTED"

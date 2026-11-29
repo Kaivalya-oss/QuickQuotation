@@ -260,5 +260,7 @@ async def history(follow_up_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLE
 
 
 async def _after_schedule(ctx: Ctx, f: FollowUp) -> None:
-    """Hook for assignment notifications (added with the notifications module)."""
-    return None
+    """Tells the assignee when someone else scheduled it for them."""
+    from qq.showroom.notifications import notify_follow_up_assigned
+
+    await notify_follow_up_assigned(ctx, f)

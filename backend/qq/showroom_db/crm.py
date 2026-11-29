@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -141,3 +141,25 @@ class TestRide(ShowroomBase):
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
+
+
+class Notification(ShowroomBase):
+    """An in-app notification for one member. dedupe_key makes generation idempotent: the same event for the same
+    person is stored once, however often a job or request produces it."""
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("recipient_membership_id", "dedupe_key", name="uq_notifications_dedupe"),
+        Index("idx_notifications_inbox", "recipient_membership_id", "created_at"),
+        Index("idx_notifications_unread", "recipient_membership_id", postgresql_where=text("read_at IS NULL")),
+    )
+    id: Mapped[uuid.UUID] = pk()
+    recipient_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    type: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str | None] = mapped_column(Text)
+    link: Mapped[str | None] = mapped_column(String(200))
+    subject_type: Mapped[str | None] = mapped_column(String(12))
+    subject_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    dedupe_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created()

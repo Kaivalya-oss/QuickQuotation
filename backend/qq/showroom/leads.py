@@ -255,5 +255,7 @@ def activity_dict(r: CrmActivity) -> dict:
 
 
 async def _after_assignment(ctx: Ctx, lead: Lead, previous: uuid.UUID | None) -> None:
-    """Hook for assignment notifications (added with the notifications module)."""
-    return None
+    """Tells the new assignee (unless they assigned it to themselves)."""
+    from qq.showroom.notifications import notify_lead_assigned
+
+    await notify_lead_assigned(ctx, lead, previous)

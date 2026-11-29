@@ -235,5 +235,7 @@ async def history(ride_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES))):
 
 
 async def _after_change(ctx: Ctx, t: TestRide, event: str) -> None:
-    """Hook for test-ride notifications (added with the notifications module)."""
-    return None
+    """Tells the assignee about changes someone else made."""
+    from qq.showroom.notifications import notify_test_ride
+
+    await notify_test_ride(ctx, t, event)
