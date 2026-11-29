@@ -12,7 +12,7 @@ from qq.control.db import control_session
 from qq.control.entitlements import Entitlements, require, resolve
 from qq.control.models import Tenant
 from qq.errors import forbidden
-from qq.showroom.context import MANAGERS, OWNER, Caller, require_roles
+from qq.showroom.context import ALL_ROLES, MANAGERS, OWNER, Caller, require_roles
 from qq.showroom.tenant_db import showroom_db
 from qq.showroom_db.models import ActivityLog, StaffProfile
 
@@ -23,6 +23,7 @@ class Ctx:
     db: AsyncSession
     plan: Entitlements
     tenant_name: str
+    control: AsyncSession | None = None
 
     @property
     def mid(self) -> uuid.UUID:
@@ -49,6 +50,30 @@ class Ctx:
                                 entity_id=str(entity_id) if entity_id is not None else None, summary=summary,
                                 details=details))
 
+    async def staff_member(self, membership_id: uuid.UUID | None, roles: tuple[str, ...] = ALL_ROLES):
+        """An ACTIVE member of the caller's own showroom, looked up in the control plane (the authority).
+        A client-supplied employee id is only ever accepted after this check. Unknown ids, other showrooms'
+        members and inactive members are all reported the same way."""
+        from qq.control.models import TenantMembership, UserAccount
+        from qq.errors import AppError
+
+        if membership_id is None:
+            return None
+        row = (await self.control.execute(
+            select(TenantMembership, UserAccount.full_name).outerjoin(UserAccount, UserAccount.id ==
+                                                                      TenantMembership.user_id)
+            .where(TenantMembership.id == membership_id, TenantMembership.tenant_id == self.caller.tenant_id,
+                   TenantMembership.status == "ACTIVE", TenantMembership.role.in_(roles)))).first()
+        if row is None:
+            raise AppError("INVALID_ASSIGNEE", "Choose an active member of this showroom.", 422)
+        member, name = row
+        stmt = insert(StaffProfile).values(membership_id=member.id, user_id=member.user_id,
+                                           display_name=name or member.email, email=member.email, role=member.role)
+        await self.db.execute(stmt.on_conflict_do_update(
+            index_elements=[StaffProfile.membership_id],
+            set_={"display_name": stmt.excluded.display_name, "role": stmt.excluded.role, "is_active": True}))
+        return member
+
     async def touch_profile(self) -> None:
         """Keeps the display mirror of the acting member current (names in lists and reports)."""
         c = self.caller
@@ -69,7 +94,7 @@ def business(*roles: str, write: bool = False, feature: str | None = None):
         if write and plan.standing == "READ_ONLY":
             raise forbidden("This showroom is read-only because its subscription has ended. You can still view "
                             "and export records.", "SHOWROOM_READ_ONLY")
-        ctx = Ctx(caller=caller, db=db, plan=plan, tenant_name=tenant.name)
+        ctx = Ctx(caller=caller, db=db, plan=plan, tenant_name=tenant.name, control=control)
         if feature:
             ctx.needs(feature)
         return ctx

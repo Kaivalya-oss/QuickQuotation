@@ -1,4 +1,4 @@
-"""Customers. A Salesperson sees customers they created or have quoted; managers see all. Deleting is Owner-only
+"""Customers. A Salesperson sees customers they created, have quoted, or hold a lead for; managers see all. Deleting is Owner-only
 (soft delete). Out-of-scope customers are reported as not found."""
 import re
 import uuid
@@ -59,8 +59,12 @@ def visible(ctx: Ctx, query):
     query = query.where(Customer.deleted_at.is_(None))
     if ctx.is_manager:
         return query
+    from qq.showroom_db.crm import Lead
+
     quoted = select(Quotation.customer_id).where(Quotation.created_by_membership_id == ctx.mid)
-    return query.where(or_(Customer.created_by_membership_id == ctx.mid, Customer.id.in_(quoted)))
+    leads = select(Lead.customer_id).where(Lead.assigned_to_membership_id == ctx.mid)
+    return query.where(or_(Customer.created_by_membership_id == ctx.mid, Customer.id.in_(quoted),
+                           Customer.id.in_(leads)))
 
 
 async def get_visible(ctx: Ctx, customer_id: uuid.UUID, lock: bool = False) -> Customer:

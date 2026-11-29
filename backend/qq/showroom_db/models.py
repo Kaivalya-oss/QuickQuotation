@@ -59,7 +59,7 @@ APPEND_ONLY = ["activity_log"]
 
 def _register_all() -> None:
     """Imports every showroom table module so the metadata is complete (migrations, autogenerate)."""
-    from qq.showroom_db import catalogue, quotations  # noqa: F401
+    from qq.showroom_db import catalogue, crm, quotations  # noqa: F401
 
 
 _register_all()
