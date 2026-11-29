@@ -113,6 +113,37 @@ def option_row(quotation_id, position: int, req: OptionRequest, priced: PricedOp
         final_price=priced.final_price)
 
 
+def stored_priced(o: QuotationOption, items: list[QuotationOptionItem], government: Discount,
+                  company: Discount) -> PricedOption:
+    """The option's prices exactly as stored on the quotation, with the given discounts. Never reads the
+    catalogue, so later price changes, expired offers or retired vehicles don't affect an existing quotation."""
+    return PricedOption(
+        ex_showroom_price=o.ex_showroom_price, insurance_price=o.insurance_price, rto_price=o.rto_price,
+        other_charges=o.other_charges,
+        accessories=[(i.accessory_id, i.label, i.amount) for i in items if i.kind == "ACCESSORY"],
+        custom_items=[(i.label, i.amount) for i in items if i.kind == "CUSTOM"],
+        offer_discount=o.offer_discount, government=government, company=company)
+
+
+def apply_discounts(o: QuotationOption, priced: PricedOption) -> None:
+    """Writes recomputed discount amounts and totals onto a stored option (prices themselves unchanged)."""
+    priced.check()
+    o.government_discount_type, o.government_discount_value = priced.government.type, priced.government.value
+    o.government_discount = priced.government_discount
+    o.company_discount_type, o.company_discount_value = priced.company.type, priced.company.value
+    o.company_discount = priced.company_discount
+    o.total_discount, o.final_price = priced.total_discount, priced.final_price
+
+
+def same_selection(o: QuotationOption, items: list[QuotationOptionItem], req: OptionRequest) -> bool:
+    """True when a requested option picks the same vehicle, accessories, custom items and offer as stored."""
+    stored_custom = sorted((i.label, q(i.amount)) for i in items if i.kind == "CUSTOM")
+    wanted_custom = sorted((label.strip(), q(amount)) for label, amount in req.custom_items)
+    return (o.variant_id == req.variant_id and o.offer_id == req.offer_id
+            and {i.accessory_id for i in items if i.kind == "ACCESSORY"} == set(req.accessory_ids)
+            and stored_custom == wanted_custom)
+
+
 def item_rows(option_id, priced: PricedOption) -> list[QuotationOptionItem]:
     rows = [QuotationOptionItem(option_id=option_id, kind="ACCESSORY", accessory_id=aid, label=name, amount=price)
             for aid, name, price in priced.accessories]

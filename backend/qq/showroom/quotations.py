@@ -18,12 +18,11 @@ from qq.showroom.context import ALL_ROLES
 from qq.showroom.customers import get_visible
 from qq.showroom.deps import Ctx, Paging, business, like
 from qq.showroom.pricing import Discount
-from qq.showroom.quotation_service import (EDITABLE, TRANSITIONS, OptionRequest, commercial_state, item_rows,
-                                           option_row, price_option, read_document, record, snapshot,
-                                           stored_document, verify_chain)
+from qq.showroom.quotation_service import (EDITABLE, TRANSITIONS, OptionRequest, apply_discounts, commercial_state,
+                                           item_rows, option_row, options_of, price_option, read_document, record,
+                                           same_selection, snapshot, stored_document, stored_priced, verify_chain)
 from qq.showroom_db.catalogue import Customer
-from qq.showroom_db.quotations import (Quotation, QuotationAuditEvent, QuotationDocument, QuotationOption,
-                                       QuotationOptionItem)
+from qq.showroom_db.quotations import Quotation, QuotationAuditEvent, QuotationDocument
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
 DEFAULT_VALIDITY_DAYS = 15
@@ -131,12 +130,24 @@ async def _view(ctx: Ctx, quote: Quotation, response: Response | None = None) ->
 
 
 async def _replace_options(ctx: Ctx, quote: Quotation, requests: list[OptionRequest]) -> None:
-    priced = [await price_option(ctx, r) for r in requests]
-    old = (await ctx.db.execute(select(QuotationOption).where(QuotationOption.quotation_id == quote.id))).scalars()
-    for o in old:
-        await ctx.db.delete(o)
+    """Sets the quotation's options. An option whose vehicle, accessories, custom items and offer are unchanged
+    keeps its stored prices (only its discounts are recomputed); only a changed selection is priced afresh
+    from the current catalogue."""
+    existing = {o.position: (o, items) for o, items in await options_of(ctx, quote.id)}
+    keep, fresh = {}, {}
+    for position, req in enumerate(requests, start=1):
+        stored = existing.get(position)
+        if stored and same_selection(stored[0], stored[1], req):
+            keep[position] = (stored[0], stored_priced(stored[0], stored[1], req.government, req.company))
+        else:
+            fresh[position] = (req, await price_option(ctx, req))
+    for position, (o, _) in existing.items():
+        if position not in keep:
+            await ctx.db.delete(o)
     await ctx.db.flush()
-    for position, (req, (p, labels)) in enumerate(zip(requests, priced), start=1):
+    for o, priced in keep.values():
+        apply_discounts(o, priced)
+    for position, (req, (p, labels)) in fresh.items():
         row = option_row(quote.id, position, req, p, labels)
         ctx.db.add(row)
         await ctx.db.flush()
@@ -249,20 +260,14 @@ async def change_discounts(quotation_id: uuid.UUID, body: DiscountsIn, response:
     if quote.status not in EDITABLE:
         raise conflict(f"A {quote.status.lower()} quotation can't be changed.")
     before = await commercial_state(ctx, quote)
-    options = (await ctx.db.execute(select(QuotationOption).where(QuotationOption.quotation_id == quote.id)
-                                    .order_by(QuotationOption.position))).scalars().all()
-    requests = []
-    for o in options:
-        items = (await ctx.db.execute(select(QuotationOptionItem).where(QuotationOptionItem.option_id == o.id)))\
-            .scalars().all()
+    # Discounts only: the stored prices stay as they are; the catalogue is never consulted.
+    for o, items in await options_of(ctx, quote.id):
         gov = body.government_discount if o.position == 1 else body.compare_government_discount
         co = body.company_discount if o.position == 1 else body.compare_company_discount
-        requests.append(OptionRequest(
-            o.variant_id, [i.accessory_id for i in items if i.kind == "ACCESSORY"],
-            [(i.label, i.amount) for i in items if i.kind == "CUSTOM"], o.offer_id,
-            gov.to() if gov else Discount(o.government_discount_type, o.government_discount_value),
+        apply_discounts(o, stored_priced(
+            o, items, gov.to() if gov else Discount(o.government_discount_type, o.government_discount_value),
             co.to() if co else Discount(o.company_discount_type, o.company_discount_value)))
-    await _replace_options(ctx, quote, requests)
+    await ctx.db.flush()
     changes = _diff(before, await commercial_state(ctx, quote))
     if not changes:
         await ctx.db.rollback()

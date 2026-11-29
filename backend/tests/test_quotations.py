@@ -16,9 +16,10 @@ from tests.test_team_and_plans import assign, join, plan
 B = "/api/v1"
 
 
-async def setup(admin, showroom):
-    """An open showroom with a small catalogue. Returns a namespace of tokens and ids."""
-    tok = await admin_token(admin)
+async def setup(admin, showroom, tok=None):
+    """An open showroom with a small catalogue. Returns a namespace of tokens and ids. Pass an existing admin
+    token to set up a second showroom in the same test."""
+    tok = tok or await admin_token(admin)
     created, owner = await open_showroom(admin, showroom, tok)
     o = owner["access_token"]
 
@@ -225,3 +226,72 @@ async def test_phone_numbers_are_normalised_and_validated(admin, showroom):
     assert s.customer["phone"] == "+919876543210" and s.customer["whatsapp_consent"] is True
     r = await showroom.post(f"{B}/customers", headers=H(s.owner), json={"name": "Bad", "phone": "12345"})
     assert r.status_code == 422
+
+
+# ---------- edits keep the quotation's own prices (review finding H1) ----------
+
+async def runtime_conn(s):
+    """A direct connection as the showroom's runtime role (the same rights the API has)."""
+    async with control_sessionmaker()() as c:
+        row = await c.get(TenantDatabase, uuid.UUID(s.tenant["id"]))
+    st = get_settings()
+    return await asyncpg.connect(host=st.db_host, port=st.db_port, user=row.runtime_role_name,
+                                 password=secret_store().get(row.runtime_secret_ref), database=row.database_name)
+
+
+async def test_discount_change_keeps_stored_prices_after_catalogue_changes(admin, showroom):
+    s = await setup(admin, showroom)
+    q = await quote(showroom, s.owner, s, accessory_ids=[s.guard["id"]], offer_id=s.offer["id"])
+    url = f"{B}/quotations/{q['id']}"
+    await showroom.put(f"{url}/status", headers=H(s.owner), json={"status": "ISSUED"})
+    # The catalogue moves on: new price, the offer ends, the accessory is repriced, the vehicle is retired.
+    r = await showroom.put(f"{B}/vehicles/{s.std['id']}", headers=H(s.owner), json={
+        "model_id": s.std["model_id"], "name": "Standard", "ex_showroom_price": "85000.00",
+        "insurance_price": "6100.00", "rto_price": "7100.00"})
+    assert r.status_code == 200
+    conn = await runtime_conn(s)
+    try:
+        await conn.execute("UPDATE offers SET valid_to = current_date - 5, valid_from = current_date - 10")
+        await conn.execute("UPDATE accessories SET price = 9999")
+    finally:
+        await conn.close()
+    assert (await showroom.delete(f"{B}/vehicles/{s.std['id']}", headers=H(s.owner))).status_code == 200
+
+    r = await showroom.put(f"{url}/discounts", headers=H(s.owner),
+                           json={"company_discount": {"type": "AMOUNT", "value": "1500"}, "reason": "Goodwill"})
+    assert r.status_code == 200, r.text
+    before, after = q["primary"], r.json()["data"]["primary"]
+    for key in ("ex_showroom_price", "insurance_price", "rto_price", "accessories_total", "on_road_price",
+                "offer_discount"):
+        assert after[key] == before[key], key
+    assert after["company_discount"]["amount"] == "1500.00"
+    assert after["final_price"] == f"{float(before['final_price']) - 1500:.2f}"
+    changed = {c["field"] for c in (await showroom.get(f"{url}/discount-history", headers=H(s.owner))).json()["data"]}
+    assert changed == {"option1.company_discount"}
+
+
+async def test_full_edit_reprices_only_a_changed_vehicle(admin, showroom):
+    s = await setup(admin, showroom)
+    sport = await s.post("/vehicles", {"model_id": s.std["model_id"], "name": "Sport", "ex_showroom_price": "95000.00",
+                                       "insurance_price": "7000.00", "rto_price": "8000.00"})
+    q = await quote(showroom, s.owner, s, compare_variant_id=s.dlx["id"])
+    url = f"{B}/quotations/{q['id']}"
+    await showroom.put(f"{url}/status", headers=H(s.owner), json={"status": "ISSUED"})
+    await showroom.put(f"{B}/vehicles/{s.std['id']}", headers=H(s.owner), json={
+        "model_id": s.std["model_id"], "name": "Standard", "ex_showroom_price": "88000.00"})
+    base = {"customer_id": s.customer["id"], "variant_id": s.std["id"], "compare_variant_id": s.dlx["id"]}
+
+    # Same selection, new notes: no price moves, and no reason is needed.
+    r = await showroom.put(url, headers=H(s.owner), json={**base, "notes": "Customer prefers blue"})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["primary"]["on_road_price"] == q["primary"]["on_road_price"]
+    assert r.json()["data"]["comparison"]["on_road_price"] == q["comparison"]["on_road_price"]
+
+    # Swapping the comparison vehicle prices only that option from today's catalogue (and needs a reason).
+    swap = {**base, "compare_variant_id": sport["id"], "notes": "Customer prefers blue"}
+    assert (await showroom.put(url, headers=H(s.owner), json=swap)).status_code == 422
+    r = await showroom.put(url, headers=H(s.owner), json={**swap, "change_reason": "Customer asked for Sport"})
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert data["primary"]["ex_showroom_price"] == "80000.00"   # stored price kept, not today's 88000
+    assert data["comparison"]["ex_showroom_price"] == "95000.00" and data["comparison"]["vehicle"].endswith("Sport")
