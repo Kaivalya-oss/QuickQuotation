@@ -106,3 +106,38 @@ class FollowUp(ShowroomBase):
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
+
+
+TEST_RIDE_STATUSES = ("REQUESTED", "CONFIRMED", "COMPLETED", "CANCELLED")
+
+
+class TestRide(ShowroomBase):
+    """A scheduled test ride. Deliberately records no documents, deposit, liability or vehicle reservation: those
+    policies aren't specified and need product-owner decisions."""
+    __tablename__ = "test_rides"
+    __test__ = False  # not a pytest test class
+    __table_args__ = (
+        CheckConstraint(f"status IN {TEST_RIDE_STATUSES}", name="ck_test_rides_status"),
+        CheckConstraint("status <> 'COMPLETED' OR (completed_at IS NOT NULL AND outcome IS NOT NULL)",
+                        name="ck_test_rides_completed"),
+        Index("idx_test_rides_due", "assigned_to_membership_id", "scheduled_at",
+              postgresql_where=text("status IN ('REQUESTED','CONFIRMED')")),
+        Index("idx_test_rides_variant_time", "variant_id", "scheduled_at"),
+        Index("idx_test_rides_customer", "customer_id"),
+        Index("idx_test_rides_lead", "lead_id"),
+    )
+    id: Mapped[uuid.UUID] = pk()
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), nullable=False)
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"))
+    variant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("variants.id"), nullable=False)
+    assigned_to_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="REQUESTED")
+    notes: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(Text)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_reason: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = updated()
