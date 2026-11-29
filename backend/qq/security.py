@@ -1,5 +1,6 @@
 """Passwords, opaque tokens, JWTs and TOTP."""
 import hashlib
+import os
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -12,7 +13,11 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from qq.errors import AppError, unauthorized
 from qq.settings import get_settings
 
-_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
+# Production parameters (docs/SECURITY.md). Tests set QQ_FAST_PASSWORD_HASHING=1 for speed only.
+if os.environ.get("QQ_FAST_PASSWORD_HASHING") == "1" and os.environ.get("APP_ENV") == "test":
+    _hasher = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)
+else:
+    _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
 _DUMMY_HASH = _hasher.hash("qq-timing-equaliser")
 
 MIN_PASSWORD_LENGTH = 12

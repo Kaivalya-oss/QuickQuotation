@@ -179,7 +179,9 @@ async def test_failed_provisioning_resumes_without_rotating_passwords(admin, sho
     assert await worker.provision(tid) == "READY"
     row = await db_row(created["id"])
     assert (secret_store().get(row.runtime_secret_ref), secret_store().get(row.owner_secret_ref)) == passwords
-    assert row.provisioning_attempts == 2 and row.schema_version == "s0001"
+    from qq.showroom_db.migrate import head_revision
+
+    assert row.provisioning_attempts == 2 and row.schema_version == head_revision()
 
 
 async def test_concurrent_provisioning_runs_once(admin, showroom):

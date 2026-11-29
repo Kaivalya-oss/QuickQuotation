@@ -11,7 +11,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class ControlBase(DeclarativeBase):
-    pass
+    # Fetch server-set columns (ids, timestamps) back with RETURNING, so no lazy load is needed later.
+    __mapper_args__ = {"eager_defaults": True}
 
 
 def _pk() -> Mapped[uuid.UUID]:

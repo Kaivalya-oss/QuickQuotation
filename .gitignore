@@ -46,3 +46,4 @@ Thumbs.db
 .claude/settings.local.json
 .secrets/
 .qq-test-secrets/
+.storage/

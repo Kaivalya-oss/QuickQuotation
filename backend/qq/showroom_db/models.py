@@ -2,13 +2,14 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, Text, func, text
+from sqlalchemy import DateTime, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class ShowroomBase(DeclarativeBase):
-    pass
+    # Fetch server-set columns (ids, timestamps) back with RETURNING, so no lazy load is needed later.
+    __mapper_args__ = {"eager_defaults": True}
 
 
 def pk() -> Mapped[uuid.UUID]:
@@ -41,6 +42,7 @@ class StaffProfile(ShowroomBase):
 class ActivityLog(ShowroomBase):
     """Showroom-level audit. Append-only: the runtime role has no UPDATE or DELETE on it."""
     __tablename__ = "activity_log"
+    __table_args__ = (Index("ix_activity_log_created", "created_at"),)
     id: Mapped[uuid.UUID] = pk()
     actor_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     action: Mapped[str] = mapped_column(String(60), nullable=False)
@@ -53,3 +55,11 @@ class ActivityLog(ShowroomBase):
 
 # Tables the runtime role may only INSERT into and SELECT from.
 APPEND_ONLY = ["activity_log"]
+
+
+def _register_all() -> None:
+    """Imports every showroom table module so the metadata is complete (migrations, autogenerate)."""
+    from qq.showroom_db import catalogue, quotations  # noqa: F401
+
+
+_register_all()

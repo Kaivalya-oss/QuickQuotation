@@ -4,9 +4,9 @@ import subprocess
 import sys
 import uuid
 
-os.environ.update(CONTROL_DB_NAME="qq_control_test", DB_NULLPOOL="1", APP_ENV="test", EMAIL_BACKEND="memory",
+os.environ.update(QQ_FAST_PASSWORD_HASHING="1", CONTROL_DB_NAME="qq_control_test", DB_NULLPOOL="1", APP_ENV="test", EMAIL_BACKEND="memory",
                   EXPOSE_INVITATION_TOKEN_IN_RESPONSE="1", SECRETS_DIR="/tmp/qq-test-secrets",
-                  SHOWROOM_DB_PREFIX="qq_srt_")
+                  SHOWROOM_DB_PREFIX="qq_srt_", STORAGE_DIR="/tmp/qq-test-storage")
 
 import pyotp  # noqa: E402
 import pytest  # noqa: E402
