@@ -55,6 +55,9 @@ def create_showroom_app() -> FastAPI:
 
     app.include_router(showroom_auth.router, prefix="/api/v1/showroom")
     app.include_router(team.router, prefix="/api/v1/showroom")
+    from qq.showroom import legal
+
+    app.include_router(legal.router, prefix="/api/v1/showroom")
     from qq.showroom import catalogue_routes, customers, follow_ups, leads, notifications, quotations, reports, test_rides
 
     for module in (catalogue_routes, customers, quotations, leads, follow_ups, test_rides, notifications, reports):
@@ -69,6 +72,9 @@ def create_admin_app() -> FastAPI:
 
     router.include_router(admin_auth.router)
     router.include_router(showrooms.router)
+    from qq.admin import legal as admin_legal
+
+    router.include_router(admin_legal.router)
 
     @router.get("/me")
     async def me(ctx: admin_auth.AdminContext = Depends(admin_auth.current_admin)):
