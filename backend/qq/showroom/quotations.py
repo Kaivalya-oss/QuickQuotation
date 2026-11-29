@@ -343,11 +343,12 @@ async def pdf(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES)))
     version, generated and stored the first time it's needed."""
     quote = await _get(ctx, quotation_id, lock=True)
     if quote.status == "DRAFT":
+        from qq.showroom.branding import presentation_for
         from qq.showroom.pdf import render_quotation
         from qq.showroom.quotation_service import identifying
 
-        data = render_quotation(ctx.tenant_name, await commercial_state(ctx, quote),
-                                await identifying(ctx, quote.customer_id))
+        data = render_quotation(await commercial_state(ctx, quote), await identifying(ctx, quote.customer_id),
+                                await presentation_for(ctx))
         filename = f"{quote.quotation_number}-draft.pdf"
         await ctx.db.rollback()
         return _pdf_response(data, filename)

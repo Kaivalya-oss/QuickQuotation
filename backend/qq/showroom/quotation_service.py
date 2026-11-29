@@ -245,13 +245,17 @@ async def verify_chain(db, quotation_id) -> bool:
     return True
 
 
-async def snapshot(ctx: Ctx, quote: Quotation, trigger: str) -> QuotationStateSnapshot:
+async def snapshot(ctx: Ctx, quote: Quotation, trigger: str, presentation: dict | None = None) -> QuotationStateSnapshot:
+    """Freezes the quotation at a milestone. A DOCUMENT snapshot also freezes the presentation (branding, logo
+    reference, verified legal identity) the PDF was rendered with."""
     existing = (await ctx.db.execute(select(QuotationStateSnapshot).where(
         QuotationStateSnapshot.quotation_id == quote.id, QuotationStateSnapshot.quotation_version == quote.version,
         QuotationStateSnapshot.trigger_event == trigger))).scalar_one_or_none()
     if existing is not None:
         return existing
     state = await commercial_state(ctx, quote)
+    if presentation is not None:
+        state = {**state, "presentation": presentation}
     snap = QuotationStateSnapshot(
         quotation_id=quote.id, quotation_version=quote.version, as_of_audit_sequence_number=quote.current_audit_sequence,
         trigger_event=trigger, customer_id=quote.customer_id, commercial_snapshot=state,
@@ -274,8 +278,11 @@ async def stored_document(ctx: Ctx, quote: Quotation, source: str) -> QuotationD
         .order_by(QuotationDocument.generated_at.desc()))).scalars().first()
     if doc is not None:
         return doc
-    snap = await snapshot(ctx, quote, "DOCUMENT")
-    pdf = render_quotation(ctx.tenant_name, snap.commercial_snapshot, snap.identifying_snapshot or {})
+    from qq.showroom.branding import presentation_for
+
+    snap = await snapshot(ctx, quote, "DOCUMENT", await presentation_for(ctx))
+    pdf = render_quotation(snap.commercial_snapshot, snap.identifying_snapshot or {},
+                           snap.commercial_snapshot.get("presentation") or {})
     key = quotation_pdf_key(ctx.caller.tenant_id, quote.id)
     object_store().put(key, pdf)  # stored before the row commits; an unreferenced file is harmless
     doc = QuotationDocument(quotation_id=quote.id, snapshot_id=snap.id, quotation_version=quote.version,
