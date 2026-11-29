@@ -1,7 +1,7 @@
 """Shared helpers for leads, follow-ups and test rides: scope rules, activity history, concurrency checks."""
 import uuid
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 from qq.errors import AppError, not_found
 from qq.security import now
@@ -17,11 +17,11 @@ def activity(ctx: Ctx | None, *, subject_type: str, subject_id: uuid.UUID, actio
 
 
 def leads_in_scope(ctx: Ctx, query):
-    """Owners and Heads of Sales: every lead in the showroom. Salespersons: leads assigned to them, plus
-    unassigned leads (PROVISIONAL: API_CONTRACT §3.4 allows unassigned; SECURITY.md §3 says assigned only)."""
+    """Owners and Heads of Sales: every lead in the showroom. Salespersons: only leads assigned to them
+    (approved 2026-11-30, per SECURITY.md §3; unassigned leads are for managers to hand out)."""
     if ctx.is_manager:
         return query
-    return query.where(or_(Lead.assigned_to_membership_id == ctx.mid, Lead.assigned_to_membership_id.is_(None)))
+    return query.where(Lead.assigned_to_membership_id == ctx.mid)
 
 
 async def get_lead(ctx: Ctx, lead_id: uuid.UUID, lock: bool = False) -> Lead:
@@ -35,9 +35,9 @@ async def get_lead(ctx: Ctx, lead_id: uuid.UUID, lock: bool = False) -> Lead:
 
 
 def may_work_on(ctx: Ctx, lead: Lead) -> None:
-    """Changing a lead: managers any; a Salesperson only leads assigned to them (they self-assign first)."""
+    """Changing a lead: managers any; a Salesperson only leads assigned to them."""
     if not ctx.is_manager and lead.assigned_to_membership_id != ctx.mid:
-        raise AppError("FORBIDDEN", "Assign this lead to yourself first.", 403)
+        raise AppError("FORBIDDEN", "You can only change leads assigned to you.", 403)
 
 
 def check_version(current: int, if_match: str | None) -> None:

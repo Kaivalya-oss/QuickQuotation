@@ -34,41 +34,39 @@ def ids(r) -> set:
     return {x["id"] for x in r.json()["data"]["items"]}
 
 
-async def test_salesperson_sees_own_and_unassigned_but_not_others(admin, showroom):
+async def test_salesperson_sees_only_leads_assigned_to_them(admin, showroom):
     s = await team(admin, showroom)
     mine = await new_lead(showroom, s.owner, s.customer["id"], assigned_to=s.sp1["mid"])
     theirs = await new_lead(showroom, s.owner, s.customer["id"], assigned_to=s.sp2["mid"])
     open_ = await new_lead(showroom, s.owner, s.customer["id"])
-    assert ids(await showroom.get(L, headers=H(s.sp1["tok"]))) == {mine["id"], open_["id"]}
-    for method, path, body in (("GET", f"{L}/{theirs['id']}", None),
-                               ("PUT", f"{L}/{theirs['id']}", {"notes": "x"}),
-                               ("PUT", f"{L}/{theirs['id']}/status", {"to_status": "CONTACTED"}),
-                               ("PUT", f"{L}/{theirs['id']}/assign", {"assigned_to": s.sp1["mid"]}),
-                               ("GET", f"{L}/{theirs['id']}/activity", None)):
-        r = await showroom.request(method, path, headers=H(s.sp1["tok"]), json=body)
-        assert r.status_code == 404, (method, path, r.text)
-    # An unassigned lead can be seen but not worked on until taken.
-    r = await showroom.put(f"{L}/{open_['id']}/status", headers=H(s.sp1["tok"]), json={"to_status": "CONTACTED"})
-    assert r.status_code == 403
-    r = await showroom.put(f"{L}/{open_['id']}/assign", headers=H(s.sp1["tok"]), json={"assigned_to": s.sp1["mid"]})
-    assert r.status_code == 200 and r.json()["data"]["assigned_to"] == s.sp1["mid"]
-    assert (await showroom.get(f"{L}/{open_['id']}", headers=H(s.sp2["tok"]))).status_code == 404
+    assert ids(await showroom.get(L, headers=H(s.sp1["tok"]))) == {mine["id"]}
+    # Another Salesperson's lead and an unassigned lead are both invisible (404, nothing confirmed).
+    for lead in (theirs, open_):
+        for method, path, body in (("GET", f"{L}/{lead['id']}", None),
+                                   ("PUT", f"{L}/{lead['id']}", {"notes": "x"}),
+                                   ("PUT", f"{L}/{lead['id']}/status", {"to_status": "CONTACTED"}),
+                                   ("GET", f"{L}/{lead['id']}/activity", None)):
+            r = await showroom.request(method, path, headers=H(s.sp1["tok"]), json=body)
+            assert r.status_code == 404, (method, path, r.text)
     # Holding a lead makes its customer visible to the Salesperson.
     assert (await showroom.get(f"{B}/customers/{s.customer['id']}", headers=H(s.sp1["tok"]))).status_code == 200
 
 
-async def test_salesperson_can_only_assign_themselves(admin, showroom):
+async def test_only_managers_assign_and_salesperson_leads_are_their_own(admin, showroom):
     s = await team(admin, showroom)
     own_customer = (await showroom.post(f"{B}/customers", headers=H(s.sp1["tok"]),
                                         json={"name": "Kiran", "phone": "9811111111"})).json()["data"]
     r = await showroom.post(L, headers=H(s.sp1["tok"]), json={"customer_id": own_customer["id"],
                                                               "assigned_to": s.sp2["mid"]})
     assert r.status_code == 403
-    lead = await new_lead(showroom, s.sp1["tok"], own_customer["id"], assigned_to=s.sp1["mid"])
-    r = await showroom.put(f"{L}/{lead['id']}/assign", headers=H(s.sp1["tok"]), json={"assigned_to": s.sp2["mid"]})
-    assert r.status_code == 403
-    r = await showroom.put(f"{L}/{lead['id']}/assign", headers=H(s.sp1["tok"]), json={"assigned_to": None})
-    assert r.status_code == 403
+    # A Salesperson's new lead is assigned to them even if they leave the assignee out.
+    lead = await new_lead(showroom, s.sp1["tok"], own_customer["id"])
+    assert lead["assigned_to"] == s.sp1["mid"]
+    for target in (s.sp2["mid"], s.sp1["mid"], None):
+        r = await showroom.put(f"{L}/{lead['id']}/assign", headers=H(s.sp1["tok"]), json={"assigned_to": target})
+        assert r.status_code == 403 and r.json()["error"]["code"] == "FORBIDDEN"
+    # A manager can leave a lead unassigned.
+    assert (await new_lead(showroom, s.head["tok"], s.customer["id"]))["assigned_to"] is None
 
 
 async def test_head_of_sales_has_team_visibility_and_assigns(admin, showroom):
@@ -131,7 +129,20 @@ async def test_status_transitions_are_validated(admin, showroom):
     lead = await new_lead(showroom, s.owner, s.customer["id"])
     url = f"{L}/{lead['id']}/status"
     assert (await showroom.put(url, headers=H(s.owner), json={"to_status": "NEW"})).status_code == 409
-    assert (await showroom.put(url, headers=H(s.owner), json={"to_status": "INVENTED"})).status_code == 422
+    # Only the five approved statuses exist.
+    for retired in ("INVENTED", "INTERESTED", "NEGOTIATION", "PURCHASED"):
+        assert (await showroom.put(url, headers=H(s.owner), json={"to_status": retired})).status_code == 422
+    # Forward only; skipping is fine; never backwards.
+    assert (await showroom.put(url, headers=H(s.owner), json={"to_status": "TEST_RIDE"})).status_code == 200
+    r = await showroom.put(url, headers=H(s.owner), json={"to_status": "CONTACTED"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "INVALID_TRANSITION"
+    # BOOKED is final.
+    booked = await new_lead(showroom, s.owner, s.customer["id"])
+    burl = f"{L}/{booked['id']}/status"
+    r = await showroom.put(burl, headers=H(s.owner), json={"to_status": "BOOKED"})
+    assert r.status_code == 200 and r.json()["data"]["closed_at"]
+    assert (await showroom.put(burl, headers=H(s.owner), json={"to_status": "LOST"})).status_code == 409
+    # Any open lead can be lost; LOST is final.
     r = await showroom.put(url, headers=H(s.owner), json={"to_status": "LOST", "reason": "Bought elsewhere"})
     assert r.status_code == 200 and r.json()["data"]["lost_reason"] == "Bought elsewhere" and r.json()["data"]["closed_at"]
     r = await showroom.put(url, headers=H(s.owner), json={"to_status": "CONTACTED"})
@@ -151,12 +162,12 @@ async def test_concurrent_and_stale_updates_are_refused(admin, showroom):
     # A stale version is refused with 412.
     r = await showroom.put(url, headers={**H(s.owner), "If-Match": '"1"'}, json={"notes": "late edit"})
     assert r.status_code == 412
-    # Two Salespersons racing to take the same unassigned lead: exactly one gets it. The row lock makes the loser
-    # wait; by then the lead belongs to the winner and is outside the loser's scope, so they get 404.
+    # Two managers assigning the same lead at once from the same version: exactly one wins, the other gets 412.
     fresh = await new_lead(showroom, s.owner, s.customer["id"])
-    results = await asyncio.gather(*(showroom.put(f"{L}/{fresh['id']}/assign", headers=H(p["tok"]),
-                                                  json={"assigned_to": p["mid"]}) for p in (s.sp1, s.sp2)))
-    assert sorted(r.status_code for r in results) == [200, 404]
+    results = await asyncio.gather(*(showroom.put(f"{L}/{fresh['id']}/assign",
+                                                  headers={**H(tok), "If-Match": '"1"'}, json={"assigned_to": p["mid"]})
+                                     for tok, p in ((s.owner, s.sp1), (s.head["tok"], s.sp2))))
+    assert sorted(r.status_code for r in results) == [200, 412]
     winner = (await showroom.get(f"{L}/{fresh['id']}", headers=H(s.owner))).json()["data"]["assigned_to"]
     assert winner in (s.sp1["mid"], s.sp2["mid"])
     history = (await showroom.get(f"{L}/{fresh['id']}/activity", headers=H(s.owner))).json()["data"]
@@ -169,11 +180,11 @@ async def test_history_is_appended_and_cannot_be_rewritten(admin, showroom):
     url = f"{L}/{lead['id']}"
     await showroom.put(f"{url}/assign", headers=H(s.owner), json={"assigned_to": s.sp1["mid"]})
     await showroom.put(url, headers=H(s.sp1["tok"]), json={"notes": "Wants blue", "source": "Walk-in"})
-    await showroom.put(f"{url}/status", headers=H(s.sp1["tok"]), json={"to_status": "INTERESTED"})
+    await showroom.put(f"{url}/status", headers=H(s.sp1["tok"]), json={"to_status": "CONTACTED"})
     history = (await showroom.get(f"{url}/activity", headers=H(s.owner))).json()["data"]
     assert [h["action"] for h in history] == ["LEAD_CREATED", "LEAD_ASSIGNED", "LEAD_UPDATED", "LEAD_STATUS_CHANGED"]
     assert history[2]["details"]["notes"] == {"old": None, "new": "Wants blue"}
-    assert history[3]["actor"] == s.sp1["mid"] and history[3]["details"]["to"] == "INTERESTED"
+    assert history[3]["actor"] == s.sp1["mid"] and history[3]["details"]["to"] == "CONTACTED"
     conn = await runtime_conn(s)
     try:
         for sql in ("UPDATE crm_activity SET action = 'X'", "DELETE FROM crm_activity"):

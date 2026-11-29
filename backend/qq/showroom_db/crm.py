@@ -8,10 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from qq.showroom_db.models import ShowroomBase, created, pk, updated
 
-# PROVISIONAL (needs product-owner approval): the specs disagree on the status list (API_CONTRACT §3.4 lists five,
-# the original contract and the existing frontend use eight). The eight-status superset is used so no frontend
-# value is rejected. Transition rules live in qq/showroom/leads.py (LEAD_TRANSITIONS).
-LEAD_STATUSES = ("NEW", "CONTACTED", "INTERESTED", "TEST_RIDE", "NEGOTIATION", "BOOKED", "PURCHASED", "LOST")
+# Approved by the product owner (2026-11-30): the five statuses of API_CONTRACT §3.4. Transition rules live in
+# qq/showroom/leads.py (LEAD_TRANSITIONS).
+LEAD_STATUSES = ("NEW", "CONTACTED", "TEST_RIDE", "BOOKED", "LOST")
 
 
 class Lead(ShowroomBase):

@@ -27,9 +27,10 @@ async def test_assignment_notifies_the_assignee_but_not_the_actor(admin, showroo
     await showroom.put(f"{L}/{lead['id']}/assign", headers=H(s.head["tok"]), json={"assigned_to": s.sp2["mid"]})
     assert types(await inbox(showroom, s.sp2)) == ["LEAD_ASSIGNED"]
     assert await inbox(showroom, s.owner) == [] and await inbox(showroom, s.head) == []
-    # Taking a lead yourself, or scheduling your own follow-up, notifies nobody.
-    open_ = await new_lead(showroom, s.owner, s.customer["id"])
-    await showroom.put(f"{L}/{open_['id']}/assign", headers=H(s.sp1["tok"]), json={"assigned_to": s.sp1["mid"]})
+    # Creating your own lead, or scheduling your own follow-up, notifies nobody.
+    own_customer = (await showroom.post("/api/v1/customers", headers=H(s.sp1["tok"]),
+                                        json={"name": "Own", "phone": "9844444444"})).json()["data"]
+    open_ = await new_lead(showroom, s.sp1["tok"], own_customer["id"])
     await schedule(showroom, s.sp1["tok"], open_["id"])
     assert types(await inbox(showroom, s.sp1)) == ["LEAD_ASSIGNED"]
     # A manager scheduling for someone else does.

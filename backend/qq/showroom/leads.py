@@ -12,7 +12,7 @@ from sqlalchemy import or_, select
 
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
-from qq.showroom.context import ALL_ROLES
+from qq.showroom.context import ALL_ROLES, MANAGERS
 from qq.showroom.crm_common import activity, check_version, get_lead, leads_in_scope, may_work_on, touch
 from qq.showroom.customers import get_visible
 from qq.showroom.deps import Ctx, Paging, business, like
@@ -22,11 +22,13 @@ from qq.showroom_db.quotations import Quotation
 
 router = APIRouter(prefix="/leads", tags=["leads"])
 
-# PROVISIONAL (needs product-owner approval): the specs don't define allowed transitions. Least-assuming rule:
-# an open lead may move to any other status; PURCHASED and LOST are final (reopening is an open decision).
-OPEN = ("NEW", "CONTACTED", "INTERESTED", "TEST_RIDE", "NEGOTIATION", "BOOKED")
-FINAL = ("PURCHASED", "LOST")
-LEAD_TRANSITIONS = {**{s: set(LEAD_STATUSES) - {s} for s in OPEN}, **{s: set() for s in FINAL}}
+# Approved by the product owner (2026-11-30): a lead moves forward in order (skipping steps is allowed) or, from
+# any open status, to LOST. BOOKED and LOST are final; nothing moves backwards.
+PIPELINE = ("NEW", "CONTACTED", "TEST_RIDE", "BOOKED")
+OPEN = ("NEW", "CONTACTED", "TEST_RIDE")
+FINAL = ("BOOKED", "LOST")
+LEAD_TRANSITIONS = {**{s: set(PIPELINE[PIPELINE.index(s) + 1:]) | {"LOST"} for s in OPEN},
+                    **{s: set() for s in FINAL}}
 
 STATUS_PATTERN = "^(" + "|".join(LEAD_STATUSES) + ")$"
 
@@ -84,11 +86,14 @@ async def _variant(ctx: Ctx, variant_id: uuid.UUID | None) -> None:
 
 
 async def _assignee_for(ctx: Ctx, requested: uuid.UUID | None) -> uuid.UUID | None:
-    """Managers may assign anyone active in the showroom. A Salesperson may only assign themselves."""
+    """Managers may assign anyone active in the showroom, or leave the lead unassigned. A Salesperson's lead is
+    always assigned to them: they only see leads assigned to them, so an unassigned one would vanish from view."""
+    if not ctx.is_manager:
+        if requested is not None and requested != ctx.mid:
+            raise AppError("FORBIDDEN", "Only managers can assign leads to someone else.", 403)
+        requested = ctx.mid
     if requested is None:
         return None
-    if not ctx.is_manager and requested != ctx.mid:
-        raise AppError("FORBIDDEN", "Only managers can assign leads to someone else.", 403)
     await ctx.staff_member(requested)
     return requested
 
@@ -164,15 +169,13 @@ async def edit_lead(lead_id: uuid.UUID, body: LeadEdit, response: Response, if_m
 
 @router.put("/{lead_id}/assign")
 async def assign(lead_id: uuid.UUID, body: AssignIn, response: Response, if_match: str | None = Header(None),
-                 ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
-    """Managers assign or unassign anyone. A Salesperson may only take an unassigned lead for themselves."""
+                 ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Managers assign, reassign or unassign. (Salespersons only see leads assigned to them, so assigning is a
+    manager's job.)"""
     lead = await get_lead(ctx, lead_id, lock=True)
     check_version(lead.version, if_match)
     if lead.status in FINAL:
         raise conflict("A closed lead can't be reassigned.")
-    if not ctx.is_manager:
-        if body.assigned_to != ctx.mid or lead.assigned_to_membership_id is not None:
-            raise AppError("FORBIDDEN", "You can only take unassigned leads for yourself.", 403)
     previous = lead.assigned_to_membership_id
     if body.assigned_to == previous:
         return ok(await lead_dict(ctx, lead, response))
