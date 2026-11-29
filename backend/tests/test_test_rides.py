@@ -23,9 +23,6 @@ async def test_lifecycle_and_history(admin, showroom):
     t = await ride(showroom, s.sp1["tok"], s, lead_id=lead["id"])
     assert t["status"] == "REQUESTED" and t["assigned_to"] == s.sp1["mid"]
     url = f"{T}/{t['id']}"
-    # Can't complete before it's confirmed (PROVISIONAL rule).
-    r = await showroom.post(f"{url}/complete", headers=H(s.sp1["tok"]), json={"outcome": "Liked it"})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "INVALID_TRANSITION"
     assert (await showroom.post(f"{url}/confirm", headers=H(s.sp1["tok"]), json={})).status_code == 200
     r = await showroom.post(f"{url}/reschedule", headers=H(s.sp1["tok"]), json={"scheduled_at": at(30),
                                                                                "reason": "Rain"})
@@ -115,3 +112,13 @@ async def test_concurrent_and_stale_changes(admin, showroom):
     r = await showroom.post(f"{T}/{other['id']}/reschedule", headers={**H(s.owner), "If-Match": '"1"'},
                             json={"scheduled_at": at(3)})
     assert r.status_code == 412
+
+
+async def test_a_requested_ride_can_be_completed_directly(admin, showroom):
+    """Approved 2026-11-30: confirmation is optional (walk-in rides)."""
+    s = await team(admin, showroom)
+    t = await ride(showroom, s.owner, s, assigned_to=s.sp1["mid"])
+    r = await showroom.post(f"{T}/{t['id']}/complete", headers=H(s.sp1["tok"]), json={"outcome": "Walk-in, liked it"})
+    assert r.status_code == 200 and r.json()["data"]["status"] == "COMPLETED"
+    hist = [h["action"] for h in (await showroom.get(f"{T}/{t['id']}/history", headers=H(s.owner))).json()["data"]]
+    assert hist == ["TEST_RIDE_SCHEDULED", "TEST_RIDE_COMPLETED"]

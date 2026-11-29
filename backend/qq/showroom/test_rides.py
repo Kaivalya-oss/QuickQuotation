@@ -26,8 +26,9 @@ from qq.showroom_db.crm import CrmActivity, Lead, TestRide
 
 router = APIRouter(prefix="/test-rides", tags=["test-rides"])
 
-# PROVISIONAL (needs approval): completing requires a confirmed ride; finished rides are final.
-TRANSITIONS = {"REQUESTED": {"CONFIRMED", "CANCELLED"}, "CONFIRMED": {"COMPLETED", "CANCELLED"},
+# Approved 2026-11-30: a ride can be completed without being confirmed first (e.g. walk-ins); confirming is
+# optional. Finished rides are final.
+TRANSITIONS = {"REQUESTED": {"CONFIRMED", "COMPLETED", "CANCELLED"}, "CONFIRMED": {"COMPLETED", "CANCELLED"},
                "COMPLETED": set(), "CANCELLED": set()}
 IST = timedelta(hours=5, minutes=30)
 
