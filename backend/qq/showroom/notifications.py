@@ -46,18 +46,30 @@ async def _customer_name(db: AsyncSession, customer_id) -> str:
 
 # ---------- events from requests ----------
 
-async def notify_lead_assigned(ctx: Ctx, lead: Lead, previous: uuid.UUID | None) -> None:
+def _moved_text(moved: dict | None) -> str:
+    if not moved or not (moved["follow_ups"] or moved["test_rides"]):
+        return ""
+    return f" Open follow-ups: {moved['follow_ups']}, open test rides: {moved['test_rides']}."
+
+
+async def notify_lead_assigned(ctx: Ctx, lead: Lead, previous: uuid.UUID | None, moved: dict | None = None) -> None:
     to = lead.assigned_to_membership_id
-    if to is None or to == previous or to == ctx.mid:
+    if to == previous:
         return
     name = await _customer_name(ctx.db, lead.customer_id)
-    await push(ctx.db, recipient=to, type_="LEAD_ASSIGNED", title="A lead was assigned to you",
-               body=f"{name}" + (f" ({lead.source})" if lead.source else ""), link=f"/leads/{lead.id}",
-               subject_type="LEAD", subject_id=lead.id, dedupe_key=f"lead-assigned:{lead.id}:v{lead.version}")
+    if to is not None and to != ctx.mid:
+        await push(ctx.db, recipient=to, type_="LEAD_ASSIGNED", title="A lead was assigned to you",
+                   body=f"{name}" + (f" ({lead.source})" if lead.source else "") + _moved_text(moved),
+                   link=f"/leads/{lead.id}", subject_type="LEAD", subject_id=lead.id,
+                   dedupe_key=f"lead-assigned:{lead.id}:v{lead.version}")
+    if previous is not None and previous != ctx.mid:
+        await push(ctx.db, recipient=previous, type_="LEAD_REASSIGNED", title="A lead was moved off your list",
+                   body=f"{name}. Its open follow-ups and test rides went with it.", subject_type="LEAD",
+                   subject_id=lead.id, dedupe_key=f"lead-reassigned-away:{lead.id}:v{lead.version}")
 
 
 async def notify_follow_up_assigned(ctx: Ctx, f: FollowUp) -> None:
-    if f.assigned_to_membership_id == ctx.mid:
+    if f.assigned_to_membership_id in (None, ctx.mid):
         return
     await push(ctx.db, recipient=f.assigned_to_membership_id, type_="FOLLOW_UP_ASSIGNED",
                title=f"Follow-up scheduled for you: {f.type.lower()}", body=_when(f.scheduled_at),
@@ -65,17 +77,17 @@ async def notify_follow_up_assigned(ctx: Ctx, f: FollowUp) -> None:
                dedupe_key=f"follow-up-assigned:{f.id}")
 
 
-_RIDE_TITLES = {"SCHEDULED": "Test ride assigned to you", "CONFIRMED": "Test ride confirmed",
+_RIDE_TITLES = {"SCHEDULED": "Test ride assigned to you", "ASSIGNED": "Test ride assigned to you", "CONFIRMED": "Test ride confirmed",
                 "RESCHEDULED": "Test ride rescheduled", "COMPLETED": "Test ride completed",
                 "CANCELLED": "Test ride cancelled"}
 
 
 async def notify_test_ride(ctx: Ctx, t: TestRide, event: str) -> None:
-    if t.assigned_to_membership_id == ctx.mid:
+    if t.assigned_to_membership_id in (None, ctx.mid):
         return
     name = await _customer_name(ctx.db, t.customer_id)
     await push(ctx.db, recipient=t.assigned_to_membership_id,
-               type_="TEST_RIDE_ASSIGNED" if event == "SCHEDULED" else "TEST_RIDE_STATUS",
+               type_="TEST_RIDE_ASSIGNED" if event in ("SCHEDULED", "ASSIGNED") else "TEST_RIDE_STATUS",
                title=_RIDE_TITLES[event], body=f"{name}, {_when(t.scheduled_at)}", link=f"/test-rides/{t.id}",
                subject_type="TEST_RIDE", subject_id=t.id, dedupe_key=f"test-ride:{t.id}:{event}:v{t.version}")
 

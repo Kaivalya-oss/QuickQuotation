@@ -26,16 +26,18 @@ async def test_assignment_notifies_the_assignee_but_not_the_actor(admin, showroo
     assert types(await inbox(showroom, s.sp1)) == ["LEAD_ASSIGNED"]
     await showroom.put(f"{L}/{lead['id']}/assign", headers=H(s.head["tok"]), json={"assigned_to": s.sp2["mid"]})
     assert types(await inbox(showroom, s.sp2)) == ["LEAD_ASSIGNED"]
+    # The previous assignee is told it moved off their list; the actors are told nothing.
+    assert types(await inbox(showroom, s.sp1)) == ["LEAD_ASSIGNED", "LEAD_REASSIGNED"]
     assert await inbox(showroom, s.owner) == [] and await inbox(showroom, s.head) == []
     # Creating your own lead, or scheduling your own follow-up, notifies nobody.
     own_customer = (await showroom.post("/api/v1/customers", headers=H(s.sp1["tok"]),
                                         json={"name": "Own", "phone": "9844444444"})).json()["data"]
     open_ = await new_lead(showroom, s.sp1["tok"], own_customer["id"])
     await schedule(showroom, s.sp1["tok"], open_["id"])
-    assert types(await inbox(showroom, s.sp1)) == ["LEAD_ASSIGNED"]
+    assert types(await inbox(showroom, s.sp1)) == ["LEAD_ASSIGNED", "LEAD_REASSIGNED"]
     # A manager scheduling for someone else does.
     await schedule(showroom, s.head["tok"], open_["id"])
-    assert types(await inbox(showroom, s.sp1)) == ["FOLLOW_UP_ASSIGNED", "LEAD_ASSIGNED"]
+    assert types(await inbox(showroom, s.sp1)) == ["FOLLOW_UP_ASSIGNED", "LEAD_ASSIGNED", "LEAD_REASSIGNED"]
 
 
 async def test_reminder_job_is_idempotent_and_targets_the_assignee(admin, showroom):

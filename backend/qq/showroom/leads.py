@@ -187,7 +187,11 @@ async def assign(lead_id: uuid.UUID, body: AssignIn, response: Response, if_matc
     activity(ctx, subject_type="LEAD", subject_id=lead.id, lead_id=lead.id, action="LEAD_ASSIGNED",
              details={"from": str(previous) if previous else None,
                       "to": str(body.assigned_to) if body.assigned_to else None})
-    await _after_assignment(ctx, lead, previous)
+    # Open follow-ups and test rides go with the lead (approved 2026-11-30).
+    from qq.showroom.ownership import move_open_work_with_lead
+
+    moved = await move_open_work_with_lead(ctx.db, lead, previous, body.assigned_to, ctx.mid)
+    await _after_assignment(ctx, lead, previous, moved)
     await ctx.db.commit()
     return ok(await lead_dict(ctx, lead, response))
 
@@ -257,8 +261,8 @@ def activity_dict(r: CrmActivity) -> dict:
             "at": r.created_at}
 
 
-async def _after_assignment(ctx: Ctx, lead: Lead, previous: uuid.UUID | None) -> None:
-    """Tells the new assignee (unless they assigned it to themselves)."""
+async def _after_assignment(ctx: Ctx, lead: Lead, previous: uuid.UUID | None, moved: dict | None = None) -> None:
+    """Tells the new assignee and the previous one (neither is told about their own action)."""
     from qq.showroom.notifications import notify_lead_assigned
 
-    await notify_lead_assigned(ctx, lead, previous)
+    await notify_lead_assigned(ctx, lead, previous, moved)

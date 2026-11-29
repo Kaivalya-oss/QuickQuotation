@@ -15,7 +15,7 @@ from sqlalchemy import or_, select
 
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
-from qq.showroom.context import ALL_ROLES
+from qq.showroom.context import ALL_ROLES, MANAGERS
 from qq.showroom.crm_common import activity, check_version, get_lead, may_work_on, touch
 from qq.showroom.customers import get_visible
 from qq.showroom.deps import Ctx, Paging, business
@@ -54,6 +54,10 @@ class CancelIn(BaseModel):
     reason: str | None = Field(None, max_length=1000)
 
 
+class AssignIn(BaseModel):
+    assigned_to: uuid.UUID
+
+
 class RescheduleIn(BaseModel):
     scheduled_at: datetime
     reason: str | None = Field(None, max_length=1000)
@@ -63,7 +67,7 @@ def ride_dict(t: TestRide, response: Response | None = None) -> dict:
     if response is not None:
         response.headers["ETag"] = f'"{t.version}"'
     return {"id": str(t.id), "customer_id": str(t.customer_id), "lead_id": str(t.lead_id) if t.lead_id else None,
-            "variant_id": str(t.variant_id), "assigned_to": str(t.assigned_to_membership_id), "status": t.status,
+            "variant_id": str(t.variant_id), "assigned_to": str(t.assigned_to_membership_id) if t.assigned_to_membership_id else None, "status": t.status,
             "version": t.version, "scheduled_at": t.scheduled_at, "notes": t.notes, "outcome": t.outcome,
             "completed_at": t.completed_at, "cancelled_reason": t.cancelled_reason,
             "created_by": str(t.created_by_membership_id), "created_at": t.created_at}
@@ -222,6 +226,24 @@ async def cancel(ride_id: uuid.UUID, body: CancelIn, response: Response, if_matc
     _log(ctx, t, "TEST_RIDE_CANCELLED", {"from": old, "reason": body.reason})
     await _after_change(ctx, t, "CANCELLED")
     await ctx.db.commit()
+    return ok(ride_dict(t, response))
+
+
+@router.put("/{ride_id}/assign")
+async def assign(ride_id: uuid.UUID, body: AssignIn, response: Response, if_match: str | None = Header(None),
+                 ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Managers hand an open test ride to an active member."""
+    t = await _get(ctx, ride_id, lock=True)
+    _may_change(ctx, t, if_match)
+    if t.status not in ("REQUESTED", "CONFIRMED"):
+        raise conflict(f"A {t.status.lower()} test ride can't be reassigned.", "INVALID_TRANSITION")
+    await ctx.staff_member(body.assigned_to)
+    if t.assigned_to_membership_id != body.assigned_to:
+        old, t.assigned_to_membership_id = t.assigned_to_membership_id, body.assigned_to
+        t.version += 1
+        _log(ctx, t, "TEST_RIDE_REASSIGNED", {"from": str(old) if old else None, "to": str(body.assigned_to)})
+        await _after_change(ctx, t, "ASSIGNED")
+        await ctx.db.commit()
     return ok(ride_dict(t, response))
 
 

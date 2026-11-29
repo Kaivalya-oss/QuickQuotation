@@ -90,7 +90,8 @@ class FollowUp(ShowroomBase):
     )
     id: Mapped[uuid.UUID] = pk()
     lead_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
-    assigned_to_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # NULL = unassigned (its lead was unassigned, or its holder was deactivated); managers reassign it.
+    assigned_to_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     type: Mapped[str] = mapped_column(String(12), nullable=False)
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -129,7 +130,8 @@ class TestRide(ShowroomBase):
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), nullable=False)
     lead_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"))
     variant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("variants.id"), nullable=False)
-    assigned_to_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # NULL = unassigned (its lead was unassigned, or its holder was deactivated); managers reassign it.
+    assigned_to_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="REQUESTED")

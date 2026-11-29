@@ -13,7 +13,7 @@ from sqlalchemy import and_, or_, select
 
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
-from qq.showroom.context import ALL_ROLES
+from qq.showroom.context import ALL_ROLES, MANAGERS
 from qq.showroom.crm_common import activity, check_version, get_lead, may_work_on, touch
 from qq.showroom.deps import Ctx, Paging, business
 from qq.showroom.leads import FINAL as LEAD_FINAL
@@ -48,6 +48,10 @@ class ReasonIn(BaseModel):
     reason: str | None = Field(None, max_length=1000)
 
 
+class AssignIn(BaseModel):
+    assigned_to: uuid.UUID
+
+
 class RescheduleIn(BaseModel):
     scheduled_at: datetime
     reason: str | None = Field(None, max_length=1000)
@@ -63,7 +67,7 @@ def fu_dict(f: FollowUp, response: Response | None = None) -> dict:
     if response is not None:
         response.headers["ETag"] = f'"{f.version}"'
     return {"id": str(f.id), "lead_id": str(f.lead_id), "type": f.type, "status": f.status, "version": f.version,
-            "scheduled_at": f.scheduled_at, "assigned_to": str(f.assigned_to_membership_id), "notes": f.notes,
+            "scheduled_at": f.scheduled_at, "assigned_to": str(f.assigned_to_membership_id) if f.assigned_to_membership_id else None, "notes": f.notes,
             "outcome": f.outcome, "next_action": f.next_action, "completed_at": f.completed_at,
             "closed_reason": f.closed_reason, "overdue": f.status == "SCHEDULED" and f.scheduled_at < now(),
             "rescheduled_from": str(f.rescheduled_from_id) if f.rescheduled_from_id else None,
@@ -235,6 +239,23 @@ async def mark_missed(follow_up_id: uuid.UUID, body: ReasonIn, response: Respons
     activity(ctx, subject_type="FOLLOW_UP", subject_id=f.id, lead_id=f.lead_id, action="FOLLOW_UP_MISSED",
              details={"reason": body.reason, "by": "staff"})
     await ctx.db.commit()
+    return ok(fu_dict(f, response))
+
+
+@router.put("/{follow_up_id}/assign")
+async def assign(follow_up_id: uuid.UUID, body: AssignIn, response: Response, if_match: str | None = Header(None),
+                 ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Managers hand an open follow-up to an active member (e.g. one left unassigned by a deactivation)."""
+    f = await _get(ctx, follow_up_id, lock=True)
+    _may_change(ctx, f, if_match)
+    await ctx.staff_member(body.assigned_to)
+    if f.assigned_to_membership_id != body.assigned_to:
+        old, f.assigned_to_membership_id = f.assigned_to_membership_id, body.assigned_to
+        f.version += 1
+        activity(ctx, subject_type="FOLLOW_UP", subject_id=f.id, lead_id=f.lead_id, action="FOLLOW_UP_REASSIGNED",
+                 details={"from": str(old) if old else None, "to": str(body.assigned_to)})
+        await _after_schedule(ctx, f)
+        await ctx.db.commit()
     return ok(fu_dict(f, response))
 
 
