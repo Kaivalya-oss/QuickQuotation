@@ -69,3 +69,40 @@ class CrmActivity(ShowroomBase):
 
 
 APPEND_ONLY = ["crm_activity"]
+
+
+FOLLOW_UP_TYPES = ("CALL", "VISIT", "WHATSAPP", "EMAIL")  # a record of contact made by staff; nothing is sent
+# RESCHEDULED is an addition to the documented list: a rescheduled follow-up keeps its row (and history) and points
+# to the new one, instead of having its time overwritten.
+FOLLOW_UP_STATUSES = ("SCHEDULED", "COMPLETED", "CANCELLED", "MISSED", "RESCHEDULED")
+
+
+class FollowUp(ShowroomBase):
+    __tablename__ = "follow_ups"
+    __table_args__ = (
+        CheckConstraint(f"type IN {FOLLOW_UP_TYPES}", name="ck_follow_ups_type"),
+        CheckConstraint(f"status IN {FOLLOW_UP_STATUSES}", name="ck_follow_ups_status"),
+        CheckConstraint("status <> 'COMPLETED' OR (completed_at IS NOT NULL AND outcome IS NOT NULL)",
+                        name="ck_follow_ups_completed"),
+        CheckConstraint("status <> 'RESCHEDULED' OR rescheduled_to_id IS NOT NULL", name="ck_follow_ups_rescheduled"),
+        Index("idx_follow_ups_due", "assigned_to_membership_id", "scheduled_at",
+              postgresql_where=text("status = 'SCHEDULED'")),
+        Index("idx_follow_ups_lead", "lead_id", "scheduled_at"),
+    )
+    id: Mapped[uuid.UUID] = pk()
+    lead_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
+    assigned_to_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    type: Mapped[str] = mapped_column(String(12), nullable=False)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="SCHEDULED")
+    notes: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(Text)
+    next_action: Mapped[str | None] = mapped_column(Text)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_reason: Mapped[str | None] = mapped_column(Text)
+    rescheduled_from_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("follow_ups.id"), unique=True)
+    rescheduled_to_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("follow_ups.id"), unique=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = created()
+    updated_at: Mapped[datetime] = updated()
