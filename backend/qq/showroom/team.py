@@ -114,7 +114,31 @@ async def deactivate(member_id: uuid.UUID, caller: Caller = Depends(require_role
     audit(session, actor_type="USER", actor_id=caller.user_id, tenant_id=m.tenant_id, action="MEMBER_DEACTIVATED",
           target_type="membership", target_id=m.id, ip=caller.ip)
     await session.commit()
-    return ok(member_dict(m))
+    released = await _release_work(session, m, caller)
+    return ok({**member_dict(m), "released": released})
+
+
+async def _release_work(session: AsyncSession, m: TenantMembership, caller: Caller) -> dict | None:
+    """Approved 2026-11-30: a deactivated member's open leads, follow-ups and test rides become unassigned.
+    This runs in the showroom's own database after the membership change has committed; there is no
+    cross-database transaction, so if it fails here the reminder job's repair pass finishes it later."""
+    import logging
+
+    from qq.showroom.ownership import release_and_tell_managers
+    from qq.showroom.tenant_db import session_for
+
+    managers = set((await session.execute(select(TenantMembership.id).where(
+        TenantMembership.tenant_id == m.tenant_id, TenantMembership.status == "ACTIVE",
+        TenantMembership.role.in_(MANAGERS)))).scalars().all())
+    try:
+        async with await session_for(m.tenant_id) as db:
+            counts = await release_and_tell_managers(db, m.id, caller.membership_id, managers,
+                                                     m.deactivated_at.isoformat())
+            await db.commit()
+            return counts
+    except Exception:
+        logging.getLogger("qq.team").exception("Releasing work of membership %s failed; the job will retry", m.id)
+        return None
 
 
 @router.post("/tenants/current/members/{member_id}/reactivate")

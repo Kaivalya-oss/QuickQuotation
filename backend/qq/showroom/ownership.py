@@ -52,6 +52,25 @@ async def move_open_work_with_lead(db: AsyncSession, lead: Lead, previous: uuid.
     return {"follow_ups": len(follow_ups), "test_rides": len(rides)}
 
 
+async def release_and_tell_managers(db: AsyncSession, membership_id: uuid.UUID, actor: uuid.UUID | None,
+                                    managers: set[uuid.UUID], stamp: str) -> dict:
+    """Releases a former member's open work and tells the showroom's active managers (not the one who did it).
+    `stamp` identifies the deactivation, so the route and the job's repair pass notify only once between them."""
+    from qq.showroom.notifications import push
+    from qq.showroom_db.models import StaffProfile
+
+    counts = await release_member_work(db, membership_id, actor)
+    if any(counts.values()):
+        profile = await db.get(StaffProfile, membership_id)
+        who = profile.display_name if profile else "a deactivated member"
+        body = (f"From {who}: {counts['leads']} leads, {counts['follow_ups']} follow-ups and "
+                f"{counts['test_rides']} test rides are now unassigned.")
+        for manager in managers - {actor}:
+            await push(db, recipient=manager, type_="WORK_UNASSIGNED", title="Open work needs a new owner",
+                       body=body, link="/leads?unassigned=true", dedupe_key=f"work-released:{membership_id}:{stamp}")
+    return counts
+
+
 async def release_member_work(db: AsyncSession, membership_id: uuid.UUID, actor: uuid.UUID | None) -> dict:
     """Unassigns everything open held by a member who is no longer active. Idempotent."""
     counts = {"leads": 0, "follow_ups": 0, "test_rides": 0}

@@ -47,11 +47,20 @@ class PassResult:
     showrooms: int = 0
     created: int = 0
     marked_missed: int = 0
+    released: int = 0
     failed: int = 0
 
 
-async def _eligible_showrooms() -> list[tuple[uuid.UUID, set[uuid.UUID]]]:
-    """(tenant id, active member ids) for open showrooms whose plan includes in-app reminders."""
+@dataclass
+class Showroom:
+    tenant_id: uuid.UUID
+    active: set[uuid.UUID]
+    managers: set[uuid.UUID]
+    former: dict[uuid.UUID, str]  # inactive membership id -> deactivation stamp
+
+
+async def _eligible_showrooms() -> list[Showroom]:
+    """Open showrooms whose plan includes in-app reminders, with their members."""
     out = []
     async with control_sessionmaker()() as control:
         tenants = (await control.execute(select(Tenant).join(TenantDatabase, TenantDatabase.tenant_id == Tenant.id)
@@ -60,17 +69,45 @@ async def _eligible_showrooms() -> list[tuple[uuid.UUID, set[uuid.UUID]]]:
             plan = await resolve(control, tenant)
             if not plan.allows("reminders.in_app") or plan.standing in ("READ_ONLY", "SUSPENDED"):
                 continue
-            members = (await control.execute(select(TenantMembership.id).where(
-                TenantMembership.tenant_id == tenant.id, TenantMembership.status == "ACTIVE"))).scalars().all()
-            out.append((tenant.id, set(members)))
+            members = (await control.execute(select(TenantMembership).where(
+                TenantMembership.tenant_id == tenant.id))).scalars().all()
+            out.append(Showroom(
+                tenant_id=tenant.id,
+                active={m.id for m in members if m.status == "ACTIVE"},
+                managers={m.id for m in members if m.status == "ACTIVE" and m.role in ("OWNER", "HEAD_OF_SALES")},
+                former={m.id: (m.deactivated_at.isoformat() if m.deactivated_at else "unknown")
+                        for m in members if m.status != "ACTIVE"}))
     return out
 
 
-async def remind_showroom(tenant_id: uuid.UUID, active: set[uuid.UUID], cfg: ReminderSettings) -> tuple[int, int]:
+async def release_former_members_work(db, room: Showroom) -> int:
+    """Repair pass: open work still assigned to someone who isn't an active member is released (e.g. when the
+    release at deactivation time failed). Ids that aren't members at all are released too."""
+    from sqlalchemy import union
+
+    from qq.showroom.ownership import OPEN_FOLLOW_UP, OPEN_LEAD, OPEN_RIDE, release_and_tell_managers
+    from qq.showroom_db.crm import Lead
+
+    holders = (await db.execute(union(
+        select(Lead.assigned_to_membership_id).where(Lead.status.in_(OPEN_LEAD)),
+        select(FollowUp.assigned_to_membership_id).where(FollowUp.status.in_(OPEN_FOLLOW_UP)),
+        select(TestRide.assigned_to_membership_id).where(TestRide.status.in_(OPEN_RIDE))))).scalars().all()
+    released = 0
+    for holder in holders:
+        if holder is None or holder in room.active:
+            continue
+        counts = await release_and_tell_managers(db, holder, None, room.managers, room.former.get(holder, "unknown"))
+        released += sum(counts.values())
+    return released
+
+
+async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, int, int]:
+    tenant_id, active = room.tenant_id, room.active
     current = now()
     horizon = current + timedelta(minutes=cfg.lead_minutes)
     created = missed = 0
     async with await session_for(tenant_id) as db:
+        released = await release_former_members_work(db, room)
         upcoming = (await db.execute(select(FollowUp).where(
             FollowUp.status == "SCHEDULED", FollowUp.scheduled_at >= current, FollowUp.scheduled_at <= horizon)))\
             .scalars().all()
@@ -110,21 +147,22 @@ async def remind_showroom(tenant_id: uuid.UUID, active: set[uuid.UUID], cfg: Rem
                                       # the time is part of the key, so a rescheduled ride is reminded again
                                       dedupe_key=f"test-ride-upcoming:{t.id}:{t.scheduled_at.isoformat()}")
         await db.commit()
-    return created, missed
+    return created, missed, released
 
 
 async def run_once(cfg: ReminderSettings | None = None) -> PassResult:
     cfg = cfg or ReminderSettings()
     result = PassResult()
-    for tenant_id, active in await _eligible_showrooms():
+    for room in await _eligible_showrooms():
         result.showrooms += 1
         try:
-            created, missed = await remind_showroom(tenant_id, active, cfg)
+            created, missed, released = await remind_showroom(room, cfg)
             result.created += created
             result.marked_missed += missed
+            result.released += released
         except Exception:  # one showroom's failure never stops the others
             result.failed += 1
-            log.exception("Reminder pass failed for showroom %s", tenant_id)
+            log.exception("Reminder pass failed for showroom %s", room.tenant_id)
     return result
 
 
