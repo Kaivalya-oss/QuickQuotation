@@ -48,6 +48,10 @@ async def requests(caller: Caller = Depends(require_roles(OWNER)), session: Asyn
 @router.post("/change-requests", status_code=201)
 async def request_change(body: ChangeRequestIn, caller: Caller = Depends(require_roles(OWNER)),
                          session: AsyncSession = Depends(control_session)):
+    from qq.control.models import Tenant
+    from qq.control.team import ensure_writable
+
+    await ensure_writable(session, await session.get(Tenant, caller.tenant_id))
     req = LegalIdentityChangeRequest(tenant_id=caller.tenant_id, proposed=body.proposed.model_dump(),
                                      reason=body.reason, requested_by=caller.membership_id)
     session.add(req)

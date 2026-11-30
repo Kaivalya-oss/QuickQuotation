@@ -169,3 +169,28 @@ def test_month_arithmetic_and_overdue_days_use_ist_calendar_days():
                           cancel_at_period_end=False, grace_until=end + timedelta(days=10), cancelled_at=None)
     view = billing_view(sub, end + timedelta(days=4, hours=2))
     assert view["days_overdue"] == 4 and view["read_only_from"] == end + timedelta(days=10)
+
+
+async def test_read_only_blocks_adding_access_but_not_removing_it(admin, showroom):
+    from tests.test_legal_identity import IDENTITY
+    from tests.test_team_and_plans import S as TEAM
+
+    s = await billed_showroom(admin, showroom)
+    await pay(admin, s)
+    await run_once(await due(showroom, s) + timedelta(days=10))
+    o = H(s.owner)
+    blocked = [
+        await showroom.post(f"{TEAM}/tenants/current/invitations", headers=o,
+                            json={"email": "new@example.com", "role": "SALESPERSON"}),
+        await showroom.put(f"{TEAM}/tenants/current/members/{s.sp1['mid']}/role", headers=o,
+                           json={"role": "HEAD_OF_SALES"}),
+        await showroom.post("/api/v1/showroom/legal-identity/change-requests", headers=o,
+                            json={"proposed": IDENTITY, "reason": "Update"}),
+    ]
+    assert all(r.status_code == 403 and r.json()["error"]["code"] == "SHOWROOM_READ_ONLY" for r in blocked)
+    # Removing access still works; restoring it doesn't.
+    r = await showroom.post(f"{TEAM}/tenants/current/members/{s.sp2['mid']}/deactivate", headers=o)
+    assert r.status_code == 200
+    r = await showroom.post(f"{TEAM}/tenants/current/members/{s.sp2['mid']}/reactivate", headers=o)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "SHOWROOM_READ_ONLY"
+    assert (await showroom.get(f"{TEAM}/tenants/current/members", headers=o)).status_code == 200

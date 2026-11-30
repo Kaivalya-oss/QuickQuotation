@@ -15,7 +15,7 @@ from qq.control.audit import audit
 from qq.control.db import control_session
 from qq.control.entitlements import resolve
 from qq.control.models import Subscription, Tenant, TenantMembership, UserAccount, UserSession
-from qq.control.team import (STAFF_ROLES, ensure_room_for_staff, invite, lock_tenant, member_dict,
+from qq.control.team import (STAFF_ROLES, ensure_room_for_staff, ensure_writable, invite, lock_tenant, member_dict,
                              refresh_activation, staff_usage)
 from qq.errors import AppError, conflict, forbidden, not_found, ok
 from qq.security import check_password_policy, hash_password, now, sha256, verify_password
@@ -85,6 +85,7 @@ async def create_invitation(body: InviteIn, caller: Caller = Depends(require_rol
                             session: AsyncSession = Depends(control_session)):
     _may_manage(caller, body.role)
     tenant = await lock_tenant(session, caller.tenant_id)
+    await ensure_writable(session, tenant)
     membership, token = await invite(session, tenant, body.email, body.role, caller.user_id)
     audit(session, actor_type="USER", actor_id=caller.user_id, tenant_id=tenant.id, action="MEMBER_INVITED",
           target_type="membership", target_id=membership.id, details={"role": body.role}, ip=caller.ip)
@@ -145,6 +146,7 @@ async def _release_work(session: AsyncSession, m: TenantMembership, caller: Call
 async def reactivate(member_id: uuid.UUID, caller: Caller = Depends(require_roles(*MANAGERS)),
                      session: AsyncSession = Depends(control_session)):
     tenant = await lock_tenant(session, caller.tenant_id)
+    await ensure_writable(session, tenant)
     m = await _member(session, caller, member_id)
     _may_manage(caller, m.role)
     if m.status != "DEACTIVATED":
@@ -164,6 +166,7 @@ async def reactivate(member_id: uuid.UUID, caller: Caller = Depends(require_role
 async def change_role(member_id: uuid.UUID, body: RoleIn, caller: Caller = Depends(require_roles(OWNER)),
                       session: AsyncSession = Depends(control_session)):
     tenant = await lock_tenant(session, caller.tenant_id)
+    await ensure_writable(session, tenant)
     m = await _member(session, caller, member_id)
     if m.id == caller.membership_id:
         raise conflict("You can't change your own role.")

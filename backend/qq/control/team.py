@@ -80,6 +80,13 @@ async def invite(session: AsyncSession, tenant: Tenant, email: str, role: str,
     return existing, token
 
 
+async def ensure_writable(session: AsyncSession, tenant: Tenant) -> None:
+    """Read-only showrooms (subscription ended) can't add or restore access or change records. Removing access
+    (deactivating someone) stays possible."""
+    if (await resolve(session, tenant)).standing == "READ_ONLY":
+        raise forbidden("This showroom is read-only because its subscription has ended.", "SHOWROOM_READ_ONLY")
+
+
 async def refresh_activation(session: AsyncSession, tenant: Tenant) -> None:
     """A showroom opens only when its database is READY and an Owner has accepted. Call with the row locked."""
     if tenant.status in ("SUSPENDED", "CLOSED"):
