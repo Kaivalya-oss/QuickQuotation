@@ -206,6 +206,8 @@ class Subscription(ControlBase):
     current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     grace_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set by the Platform Admin: at the end of the paid period the subscription ends (no overdue/grace stages).
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -305,3 +307,45 @@ class TenantMessageUsage(ControlBase):
     messages_failed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
+
+
+# ---------- subscription payments and notices ----------
+
+class SubscriptionPayment(ControlBase):
+    """A payment recorded by the Platform Admin (until a payment provider is chosen). Each one buys whole months;
+    the period it bought is stored with it."""
+    __tablename__ = "subscription_payments"
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="ck_subscription_payments_amount"),
+        CheckConstraint("months BETWEEN 1 AND 12", name="ck_subscription_payments_months"),
+        CheckConstraint("method IN ('UPI','BANK_TRANSFER','CASH','CHEQUE','CARD','OTHER')",
+                        name="ck_subscription_payments_method"),
+        CheckConstraint("period_end > period_start", name="ck_subscription_payments_period"),
+        UniqueConstraint("tenant_id", "reference", name="uq_subscription_payments_reference"),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False,
+                                                 index=True)
+    plan_code: Mapped[str] = mapped_column(String(40), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="INR")
+    months: Mapped[int] = mapped_column(Integer, nullable=False)
+    method: Mapped[str] = mapped_column(String(20), nullable=False)
+    reference: Mapped[str] = mapped_column(String(100), nullable=False)
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    price_override_reason: Mapped[str | None] = mapped_column(Text)
+    recorded_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class SubscriptionNotice(ControlBase):
+    """Each billing notice is sent once per showroom and billing period (in-app and email together)."""
+    __tablename__ = "subscription_notices"
+    __table_args__ = (UniqueConstraint("tenant_id", "kind", "period_end", name="uq_subscription_notices"),)
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = _created()

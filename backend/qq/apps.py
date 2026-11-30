@@ -80,6 +80,9 @@ def create_admin_app() -> FastAPI:
     from qq.admin import legal as admin_legal
 
     router.include_router(admin_legal.router)
+    from qq.admin import billing as admin_billing
+
+    router.include_router(admin_billing.router)
 
     @router.get("/me")
     async def me(ctx: admin_auth.AdminContext = Depends(admin_auth.current_admin)):

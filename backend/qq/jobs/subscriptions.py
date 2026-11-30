@@ -1,0 +1,78 @@
+"""Subscription lifecycle job: moves subscriptions through overdue, grace and read-only, and sends billing notices.
+
+    python -m qq.jobs.subscriptions            # loop (every 15 minutes)
+    python -m qq.jobs.subscriptions --once     # one pass
+
+Each subscription is handled in its own transaction with its row locked (SKIP LOCKED), so two copies of the job
+never act on the same subscription, and notices are recorded once per period, so reruns repeat nothing.
+"""
+import argparse
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from sqlalchemy import select
+
+from qq.control.billing import advance, as_of, ist_date, read_only_from
+from qq.control.billing_notices import notify_owners
+from qq.control.db import control_sessionmaker
+from qq.control.models import Subscription, Tenant
+
+log = logging.getLogger("qq.jobs.subscriptions")
+NOTICE_FOR = {"PAST_DUE": "PAST_DUE", "GRACE": "GRACE", "CANCELLED": "READ_ONLY"}
+
+
+@dataclass
+class PassResult:
+    checked: int = 0
+    transitions: list = field(default_factory=list)
+    notices: int = 0
+    failed: int = 0
+
+
+async def run_once(at: datetime | None = None) -> PassResult:
+    at = as_of(at)
+    result = PassResult()
+    async with control_sessionmaker()() as session:
+        tenant_ids = (await session.execute(select(Subscription.tenant_id).where(
+            Subscription.status.in_(("ACTIVE", "PAST_DUE", "GRACE")),
+            Subscription.current_period_end.is_not(None)))).scalars().all()
+    for tenant_id in tenant_ids:
+        async with control_sessionmaker()() as session:
+            try:
+                sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant_id)
+                                             .with_for_update(skip_locked=True))).scalar_one_or_none()
+                if sub is None:
+                    continue
+                result.checked += 1
+                tenant = await session.get(Tenant, tenant_id)
+                for status in advance(session, sub, at):
+                    result.transitions.append((tenant_id, status))
+                    result.notices += await notify_owners(session, tenant, NOTICE_FOR[status], sub.current_period_end,
+                                                          {"read_only_from": read_only_from(sub)})
+                if sub.status == "ACTIVE" and not sub.cancel_at_period_end:
+                    days = (ist_date(sub.current_period_end) - ist_date(at)).days
+                    if 0 <= days <= 7:
+                        result.notices += await notify_owners(session, tenant, "DUE_IN_7_DAYS", sub.current_period_end)
+                    if 0 <= days <= 1:
+                        result.notices += await notify_owners(session, tenant, "DUE_TOMORROW", sub.current_period_end)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                result.failed += 1
+                log.exception("Subscription pass failed for showroom %s", tenant_id)
+    return result
+
+
+async def run_forever(interval: float = 900.0) -> None:
+    while True:
+        await run_once()
+        await asyncio.sleep(interval)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true")
+    asyncio.run(run_once() if parser.parse_args().once else run_forever())

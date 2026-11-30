@@ -203,8 +203,15 @@ async def subscription(caller: Caller = Depends(require_roles(OWNER)), session: 
     if row is None:
         return ok(None)
     sub, plan = row
+    from qq.control.billing import billing_view, payment_dict
+    from qq.control.models import SubscriptionPayment
+
+    payments = (await session.execute(select(SubscriptionPayment).where(
+        SubscriptionPayment.tenant_id == caller.tenant_id).order_by(SubscriptionPayment.paid_at.desc())
+        .limit(12))).scalars().all()
     return ok({"plan_code": plan.code, "plan_name": plan.name, "price": f"{plan.price:.2f}", "currency": plan.currency,
-               "status": sub.status, "current_period_end": sub.current_period_end, "grace_until": sub.grace_until})
+               "status": sub.status, "current_period_end": sub.current_period_end, "grace_until": sub.grace_until,
+               "billing": billing_view(sub, now()), "payments": [payment_dict(p) for p in payments]})
 
 
 @router.get("/tenants/current/setup-status")
