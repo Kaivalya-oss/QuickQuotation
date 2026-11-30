@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { roleLabel } from "../components/format";
+import { ThemeSwitch } from "../components/theme";
 
 export function SelectShowroom() {
   const { session, selectShowroom, signOut } = useAuth();
@@ -22,6 +23,7 @@ export function SelectShowroom() {
 
   return (
     <main className="auth-page">
+      <div className="auth-theme"><ThemeSwitch compact /></div>
       <div className="card auth-card">
         <h1 className="brand">Choose a showroom</h1>
         {session.tenants.length === 0 && (

@@ -1,4 +1,5 @@
-/* QuickQuotation showroom app. Colours are tokens; dark mode follows the system setting. */
+/* QuickQuotation showroom app. Colours are tokens. Theme: the user's choice (data-theme on <html>), otherwise the
+   system setting. */
 :root {
   --bg: #f5f6f8;
   --surface: #ffffff;
@@ -20,7 +21,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #11151b;
     --surface: #1a2029;
     --text: #e6e9ee;
@@ -35,6 +36,21 @@
     --shadow: none;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #11151b;
+  --surface: #1a2029;
+  --text: #e6e9ee;
+  --muted: #9aa4b2;
+  --line: #2b333f;
+  --accent: #6ea3d8;
+  --accent-ink: #0d1420;
+  --accent-soft: #1d2c3d;
+  --good: #4cc38a;
+  --warn: #f0a35e;
+  --danger: #f97066;
+  --shadow: none;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -123,3 +139,11 @@ th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
   .two-col { grid-template-columns: 1fr; }
   table { display: block; overflow-x: auto; }
 }
+
+/* Theme switch */
+.theme-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.theme-switch button { border: 0; border-radius: 0; padding: 0.3em 0.7em; font-size: 0.85rem; background: var(--surface); }
+.theme-switch button + button { border-left: 1px solid var(--line); }
+.theme-switch button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.theme-switch.compact button { padding: 0.25em 0.5em; font-size: 0.8rem; }
+.auth-theme { position: fixed; top: 12px; right: 16px; }

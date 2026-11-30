@@ -3,6 +3,7 @@ import { NavLink, Navigate, Outlet } from "react-router-dom";
 import { api } from "../api/client";
 import { isManager, useAuth, type Role } from "../auth/AuthContext";
 import { roleLabel } from "./format";
+import { ThemeSwitch } from "./theme";
 
 interface NavItem {
   to: string;
@@ -63,6 +64,7 @@ export function Layout() {
             Notifications{inbox.data && inbox.data.unread > 0 && <span className="badge">{inbox.data.unread}</span>}
           </NavLink>
           {session.tenants.length > 1 && <NavLink to="/select-showroom">Switch showroom</NavLink>}
+          <ThemeSwitch compact />
           <span className="muted small">{session.user.email}</span>
           <button className="link" onClick={signOut}>Sign out</button>
         </div>

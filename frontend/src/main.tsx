@@ -8,7 +8,10 @@ import { Layout } from "./components/Layout";
 import { Dashboard } from "./pages/Dashboard";
 import { Login } from "./pages/Login";
 import { SelectShowroom } from "./pages/SelectShowroom";
+import { initTheme } from "./components/theme";
 import "./styles.css";
+
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {

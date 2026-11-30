@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { ThemeSwitch } from "../components/theme";
 
 export function Login() {
   const { session, signIn } = useAuth();
@@ -29,6 +30,7 @@ export function Login() {
 
   return (
     <main className="auth-page">
+      <div className="auth-theme"><ThemeSwitch compact /></div>
       <form className="card auth-card" onSubmit={submit} noValidate>
         <h1 className="brand">QuickQuotation</h1>
         <p className="muted">Sign in to your showroom</p>

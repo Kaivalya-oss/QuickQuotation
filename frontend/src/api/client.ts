@@ -24,7 +24,6 @@ export interface Tokens {
 
 const REFRESH_KEY = "qq.refresh";
 let accessToken: string | null = null;
-let refreshing: Promise<boolean> | null = null;
 let onSignedOut: () => void = () => {};
 
 export function setSignedOutHandler(handler: () => void) {
@@ -71,8 +70,16 @@ async function parse<T>(res: Response): Promise<T> {
     error?.details ?? null);
 }
 
-/** Uses the stored refresh token to get a new access token. Concurrent callers share one refresh. */
-export async function refreshSession<T = unknown>(): Promise<T | null> {
+let inflight: Promise<unknown> | null = null;
+
+/** Uses the stored refresh token to get a new access token. Every caller in the page shares one request: a refresh
+ * token works once, and presenting it twice makes the server end the whole session (reuse detection). */
+export function refreshSession<T = unknown>(): Promise<T | null> {
+  inflight ??= doRefresh().finally(() => (inflight = null));
+  return inflight as Promise<T | null>;
+}
+
+async function doRefresh(): Promise<unknown> {
   let token: string | null = null;
   try {
     token = sessionStorage.getItem(REFRESH_KEY);
@@ -86,7 +93,7 @@ export async function refreshSession<T = unknown>(): Promise<T | null> {
     body: JSON.stringify({ refresh_token: token }),
   });
   try {
-    const data = await parse<T & Tokens>(res);
+    const data = await parse<Tokens>(res);
     storeTokens(data);
     return data;
   } catch {
@@ -120,8 +127,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   if (res.status === 401) {
     const code = (await res.clone().json().catch(() => null))?.error?.code;
     if (code === "TOKEN_EXPIRED" || (code === "UNAUTHORIZED" && !accessToken && hasRefreshToken())) {
-      refreshing ??= refreshSession().then((d) => d !== null).finally(() => (refreshing = null));
-      if (await refreshing) res = await send();
+      if ((await refreshSession()) !== null) res = await send();
     }
     if (res.status === 401) {
       clearTokens();
