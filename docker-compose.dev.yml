@@ -41,5 +41,51 @@ services:
       postgres:
         condition: service_healthy
 
+  # Local development servers (profile "dev"): docker compose -p qq -f docker-compose.dev.yml --env-file backend/.env --profile dev up -d
+  api:
+    profiles: ["dev"]
+    image: quickquotation-backend:dev
+    env_file: ./backend/.env
+    environment: &devenv
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      SECRETS_DIR: /app/.secrets
+      STORAGE_DIR: /app/.storage
+      EMAIL_BACKEND: console
+    volumes:
+      - ./backend:/app
+    command: ["uvicorn", "qq.apps:showroom_app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    ports:
+      - "127.0.0.1:8100:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  admin-api:
+    profiles: ["dev"]
+    image: quickquotation-backend:dev
+    env_file: ./backend/.env
+    environment: *devenv
+    volumes:
+      - ./backend:/app
+    command: ["uvicorn", "qq.apps:admin_app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    ports:
+      - "127.0.0.1:8101:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  workers:
+    profiles: ["dev"]
+    image: quickquotation-backend:dev
+    env_file: ./backend/.env
+    environment: *devenv
+    volumes:
+      - ./backend:/app
+    command: ["python", "-m", "scripts.dev_workers"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   qq_pgdata:
