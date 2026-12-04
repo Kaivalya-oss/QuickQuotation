@@ -1,11 +1,15 @@
 """Showroom sign-in: session-bound showroom, rotation, immediate effect of deactivation and suspension."""
+from datetime import timedelta
+
 from fastapi import Depends
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
 
 from qq.apps import create_showroom_app
 from qq.control.db import control_sessionmaker
-from qq.control.models import Tenant, TenantMembership
+from qq.control.models import Tenant, TenantMembership, UserSession
+from qq.security import now, sha256
+from qq.showroom.auth import REFRESH_GRACE
 from qq.errors import ok
 from qq.showroom.context import Caller, open_showroom_caller, require_roles
 from tests.conftest import PASSWORD, H, add_member, make_tenant, make_user
@@ -71,8 +75,32 @@ async def test_refresh_rotation_and_reuse_detection(showroom):
     r = await showroom.post(f"{S}/auth/refresh", json={"refresh_token": data["refresh_token"]})
     assert r.status_code == 200 and r.json()["data"]["refresh_token"] != data["refresh_token"]
     newer = r.json()["data"]
+    # Past the grace window, presenting the replaced token again ends the whole session.
+    async with control_sessionmaker()() as s:
+        await s.execute(update(UserSession).where(UserSession.refresh_token_hash == sha256(newer["refresh_token"]))
+                        .values(last_refreshed_at=now() - REFRESH_GRACE - timedelta(seconds=1)))
+        await s.commit()
     assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": data["refresh_token"]})).status_code == 401
     assert (await showroom.get(f"{S}/me", headers=H(newer["access_token"]))).status_code == 401
+    assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": newer["refresh_token"]})).status_code == 401
+
+
+async def test_a_reload_that_lost_the_rotated_token_keeps_the_session(showroom):
+    user, tenant = await make_user(), await make_tenant()
+    await add_member(tenant, user)
+    data = await login(showroom, user)
+    first = await showroom.post(f"{S}/auth/refresh", json={"refresh_token": data["refresh_token"]})
+    assert first.status_code == 200
+    # The page reloaded before storing the new token, so it presents the old one again: still accepted.
+    again = await showroom.post(f"{S}/auth/refresh", json={"refresh_token": data["refresh_token"]})
+    assert again.status_code == 200, again.text
+    latest = again.json()["data"]
+    assert (await showroom.get(f"{S}/me", headers=H(latest["access_token"]))).status_code == 200
+    r = await showroom.post(f"{S}/auth/refresh", json={"refresh_token": latest["refresh_token"]})
+    assert r.status_code == 200
+    # The response that was lost no longer works, and an unknown token never does.
+    lost = first.json()["data"]["refresh_token"]
+    assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": lost})).status_code == 401
 
 
 async def test_deactivation_ends_the_session_on_the_next_request():

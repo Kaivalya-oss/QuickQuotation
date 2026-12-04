@@ -18,6 +18,10 @@ from qq.showroom.context import Caller, current_caller
 router = APIRouter(tags=["showroom-auth"])
 
 _ENDED = "Your session has ended. Please sign in again."
+# A page reload can cut off a refresh after the server rotated the token but before the browser stored the new one,
+# so the reloaded page presents the token just replaced. Within this window that is accepted (and rotated again);
+# any later or older re-presentation is treated as theft and ends the session.
+REFRESH_GRACE = timedelta(seconds=30)
 # A member can enter (and see in their list) a showroom in any of these states.
 _ENTERABLE = ("AWAITING_OWNER", "ACTIVE", "PROVISIONING")
 
@@ -105,19 +109,24 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     row = (await session.execute(select(UserSession).where(UserSession.refresh_token_hash == digest)
                                  .with_for_update())).scalar_one_or_none()
     if row is None:
-        # A spent token presented again: someone may hold a copy. End that whole session.
         reused = (await session.execute(select(UserSession).where(UserSession.previous_refresh_hash == digest)
                                         .with_for_update())).scalar_one_or_none()
-        if reused is not None and reused.revoked_at is None:
+        if reused is None or reused.revoked_at is not None:
+            raise unauthorized(_ENDED, "SESSION_REVOKED")
+        if reused.last_refreshed_at is None or now() - reused.last_refreshed_at > REFRESH_GRACE:
+            # A spent token presented again: someone may hold a copy. End that whole session.
             reused.revoked_at, reused.revoked_reason = now(), "REFRESH_REUSED"
             await session.commit()
-        raise unauthorized(_ENDED, "SESSION_REVOKED")
+            raise unauthorized(_ENDED, "SESSION_REVOKED")
+        row = reused
     user = await session.get(UserAccount, row.user_id)
     if row.revoked_at or row.expires_at <= now() or user is None or user.status != "ACTIVE":
         raise unauthorized(_ENDED, "SESSION_REVOKED")
     new_refresh = new_token("rt_")
-    row.previous_refresh_hash, row.refresh_token_hash = row.refresh_token_hash, sha256(new_refresh)
-    row.last_refreshed_at = now()
+    if row.refresh_token_hash == digest:
+        row.previous_refresh_hash = digest
+        row.last_refreshed_at = now()  # a grace re-presentation does not extend its own window
+    row.refresh_token_hash = sha256(new_refresh)
     data = await token_response(session, user, row, new_refresh)
     await session.commit()
     return ok(data)
