@@ -29,6 +29,8 @@ const TONES: Record<string, string> = {
   REQUESTED: "blue", CONFIRMED: "amber", ACTIVE: "green", INVITED: "amber", DEACTIVATED: "grey",
   PENDING: "amber", PROCESSING: "amber", RETRYABLE: "amber", UNKNOWN_OUTCOME: "red", DEAD_LETTER: "red",
   PAST_DUE: "amber", GRACE: "amber",
+  PROVISIONING: "amber", AWAITING_OWNER: "amber", SUSPENDED: "red", CLOSED: "grey", FAILED: "red", READY: "green",
+  APPROVED: "green", WITHDRAWN: "grey",
 };
 
 export function Status({ value }: { value: string }) {

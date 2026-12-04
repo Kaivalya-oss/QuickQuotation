@@ -74,7 +74,7 @@ export function Layout() {
       <main className="content">
         {!ready ? (
           <div className="card notice">
-            <h2>{tenant.name} isn't open yet</h2>
+            <h2>{tenant.status === "SUSPENDED" ? `${tenant.name} is suspended` : `${tenant.name} isn't open yet`}</h2>
             <p className="muted">
               {tenant.status === "SUSPENDED"
                 ? "This showroom is suspended. Contact QuickQuotation support."

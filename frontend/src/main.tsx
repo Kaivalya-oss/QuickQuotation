@@ -8,6 +8,7 @@ import { RequireRole } from "./components/guards";
 import { Layout } from "./components/Layout";
 import { Customers } from "./pages/Customers";
 import { Dashboard } from "./pages/Dashboard";
+import { AcceptInvitation } from "./pages/AcceptInvitation";
 import { FollowUps } from "./pages/FollowUps";
 import { LeadDetail, Leads } from "./pages/Leads";
 import { Login } from "./pages/Login";
@@ -51,6 +52,7 @@ function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/select-showroom" element={<SelectShowroom />} />
+      <Route path="/showroom/invite" element={<AcceptInvitation />} />
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="quotations" element={<Quotations />} />

@@ -1,0 +1,71 @@
+import { useQuery } from "@tanstack/react-query";
+import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
+import { PageErrorBoundary } from "../components/ErrorBoundary";
+import { ThemeSwitch } from "../components/theme";
+import { A, api } from "./api";
+import { useAdminAuth } from "./auth";
+
+const NAV = [
+  { to: "/", label: "Overview" },
+  { to: "/showrooms", label: "Showrooms" },
+  { to: "/subscriptions", label: "Subscriptions" },
+  { to: "/plans", label: "Plans" },
+  { to: "/legal-requests", label: "Legal requests" },
+  { to: "/activity", label: "Activity" },
+  { to: "/security", label: "Security" },
+];
+
+export function usePendingLegalRequests() {
+  const signedIn = !!useAdminAuth().admin;
+  return useQuery({
+    queryKey: ["legal-requests", "PENDING"],
+    queryFn: () => api<unknown[]>(`${A}/legal-identity-requests?status=PENDING`),
+    enabled: signedIn,
+    refetchInterval: 120_000,
+  });
+}
+
+export function AdminLayout() {
+  const { admin, signOut, recoveryCodesLeft, setRecoveryCodesLeft } = useAdminAuth();
+  const { pathname } = useLocation();
+  const pending = usePendingLegalRequests();
+
+  if (!admin) return <Navigate to="/login" replace />;
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">QuickQuotation</div>
+        <div className="showroom">
+          <strong>Platform Admin</strong>
+        </div>
+        <nav>
+          {NAV.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.to === "/"}>
+              {n.label}
+              {n.to === "/legal-requests" && !!pending.data?.length && <span className="badge">{pending.data.length}</span>}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <ThemeSwitch compact />
+          <span className="muted small">{admin.email}</span>
+          <button className="link" onClick={signOut}>Sign out</button>
+        </div>
+      </aside>
+      <main className="content">
+        {recoveryCodesLeft !== null && (
+          <div className="card notice warn" role="status">
+            <p>
+              You signed in with a recovery code. {recoveryCodesLeft === 0 ? "You have none left" :
+                `You have ${recoveryCodesLeft} left`}. If you've lost your authenticator, ask for two-step verification
+              to be reset with the server's admin bootstrap command, then set it up again.
+            </p>
+            <button className="link" onClick={() => setRecoveryCodesLeft(null)}>Dismiss</button>
+          </div>
+        )}
+        <PageErrorBoundary resetKey={pathname}><Outlet /></PageErrorBoundary>
+      </main>
+    </div>
+  );
+}

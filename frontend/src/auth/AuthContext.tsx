@@ -23,6 +23,8 @@ interface AuthState {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<Session>;
   selectShowroom: (tenantId: string) => Promise<void>;
+  /** Starts the session an accepted invitation returned. */
+  adoptSession: (data: Session & Tokens) => Session;
   signOut: () => Promise<void>;
 }
 
@@ -61,6 +63,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return s;
   }, [forget]);
 
+  const adoptSession = useCallback((data: Session & Tokens) => {
+    storeTokens(data);
+    forget();
+    const s = sessionOf(data);
+    setSession(s);
+    return s;
+  }, [forget]);
+
   const selectShowroom = useCallback(async (tenantId: string) => {
     const data = await api<Session & Tokens>("/api/v1/showroom/tenants/select", { body: { tenant_id: tenantId } });
     storeTokens(data);
@@ -79,8 +89,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, [forget]);
 
-  const value = useMemo(() => ({ session, loading, signIn, selectShowroom, signOut }),
-    [session, loading, signIn, selectShowroom, signOut]);
+  const value = useMemo(() => ({ session, loading, signIn, selectShowroom, adoptSession, signOut }),
+    [session, loading, signIn, selectShowroom, adoptSession, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
