@@ -5,7 +5,7 @@ import { api, type Page } from "../api/client";
 import type { Accessory, Customer, Offer, Quotation } from "../api/types";
 import { day, rupees } from "../components/format";
 import { Empty, ErrorText, PageHeader, Pager, Status } from "../components/ui";
-import { useCustomerSearch } from "./Customers";
+
 import { useVariants, vehicleName } from "./Vehicles";
 
 const STATUSES = ["DRAFT", "ISSUED", "SENT", "ACCEPTED", "REJECTED", "EXPIRED", "CANCELLED"];
@@ -65,11 +65,18 @@ const emptyOption = (): OptionDraft => ({ variant_id: "", accessory_ids: [], off
 export function QuotationNew() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [customerSearch, setCustomerSearch] = useState("");
-  const customers = useCustomerSearch(customerSearch);
+  // The customer saved by this form (kept if the quotation then fails, so a retry doesn't duplicate it).
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const [mode, setMode] = useState<"new" | "existing">("new");
   const [newCustomer, setNewCustomer] = useState({ name: "", phone: "", email: "", city: "", whatsapp_consent: false });
+  // Once a full 10-digit mobile number is typed, look it up: if that customer exists, use them.
+  const digits = newCustomer.phone.replace(/\D/g, "").slice(-10);
+  const lookup = useQuery({
+    queryKey: ["customer-by-phone", digits], enabled: digits.length === 10 && !customer,
+    queryFn: () => api<Page<Customer>>(`/api/v1/customers?page_size=5&search=${digits}`),
+  });
+  const match = digits.length === 10
+    ? lookup.data?.items.find((c) => c.phone.replace(/\D/g, "").endsWith(digits)) ?? null : null;
+  const existing = customer ?? match;
   const [main, setMain] = useState<OptionDraft>(emptyOption);
   const [compare, setCompare] = useState<OptionDraft | null>(null);
   const [custom, setCustom] = useState<{ label: string; amount: string }[]>([]);
@@ -81,7 +88,7 @@ export function QuotationNew() {
     mutationFn: async () => {
       // A new customer is saved first. If the quotation then fails, the saved customer stays selected, so
       // fixing the error and saving again doesn't create the customer twice.
-      let target = customer;
+      let target = existing;
       if (!target) {
         target = await api<Customer>("/api/v1/customers", { body: { ...newCustomer,
           email: newCustomer.email || null, city: newCustomer.city || null } });
@@ -101,7 +108,7 @@ export function QuotationNew() {
     },
     onSuccess: (q) => { qc.invalidateQueries({ queryKey: ["quotations"] }); navigate(`/quotations/${q.id}`); },
   });
-  const customerReady = !!customer || (mode === "new" && !!newCustomer.name.trim() && !!newCustomer.phone.trim());
+  const customerReady = !!existing || (!!newCustomer.name.trim() && digits.length === 10);
   const setNew = (k: keyof typeof newCustomer) => (e: { target: { value: string; checked?: boolean; type?: string } }) =>
     setNewCustomer({ ...newCustomer, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
 
@@ -111,44 +118,34 @@ export function QuotationNew() {
       <form className="stack" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         <section className="card stack">
           <h2>Customer</h2>
-          {customer ? (
-            <p>{customer.name} · {customer.phone}{" "}
-              <button type="button" className="link" onClick={() => { setCustomer(null); setMode("existing"); }}>Change</button></p>
+          {existing ? (
+            <div className="existing-customer" role="status">
+              <span className="status green">{customer && !match ? "New customer saved" : "Existing customer"}</span>
+              <p><strong>{existing.name}</strong> · {existing.phone}{existing.email ? ` · ${existing.email}` : ""}
+                {existing.city ? ` · ${existing.city}` : ""}</p>
+              <p className="muted small">This quotation will be for them.{" "}
+                <button type="button" className="link" onClick={() => {
+                  setCustomer(null); setNewCustomer({ ...newCustomer, phone: "" });
+                }}>Not them? Change the number</button></p>
+            </div>
           ) : (
             <>
-              <div className="theme-switch" role="radiogroup" aria-label="Customer">
-                <button type="button" role="radio" aria-checked={mode === "new"} className={mode === "new" ? "on" : ""}
-                  onClick={() => setMode("new")}>New customer</button>
-                <button type="button" role="radio" aria-checked={mode === "existing"} className={mode === "existing" ? "on" : ""}
-                  onClick={() => setMode("existing")}>Existing customer</button>
+              <div className="grid-2">
+                <label>Mobile<input value={newCustomer.phone} onChange={setNew("phone")} required inputMode="tel"
+                  placeholder="98765 43210" autoFocus /></label>
+                <label>Name<input value={newCustomer.name} onChange={setNew("name")} required maxLength={150} /></label>
+                <label>Email<input type="email" value={newCustomer.email} onChange={setNew("email")} /></label>
+                <label>City<input value={newCustomer.city} onChange={setNew("city")} /></label>
               </div>
-              {mode === "new" ? (
-                <>
-                  <div className="grid-2">
-                    <label>Name<input value={newCustomer.name} onChange={setNew("name")} required maxLength={150} /></label>
-                    <label>Mobile<input value={newCustomer.phone} onChange={setNew("phone")} required inputMode="tel"
-                      placeholder="98765 43210" /></label>
-                    <label>Email<input type="email" value={newCustomer.email} onChange={setNew("email")} /></label>
-                    <label>City<input value={newCustomer.city} onChange={setNew("city")} /></label>
-                  </div>
-                  <label className="check">
-                    <input type="checkbox" checked={newCustomer.whatsapp_consent} onChange={setNew("whatsapp_consent")} />
-                    The customer agreed to receive quotations on WhatsApp
-                  </label>
-                  <p className="muted small">The customer is saved together with the quotation.</p>
-                </>
-              ) : (
-                <>
-                  <input type="search" placeholder="Search by name or phone" value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)} aria-label="Search customers" />
-                  <ul className="choice-list">
-                    {customers.data?.items.slice(0, 6).map((c) => (
-                      <li key={c.id}><button type="button" onClick={() => setCustomer(c)}>
-                        <strong>{c.name}</strong><span className="muted">{c.phone}</span></button></li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              <label className="check">
+                <input type="checkbox" checked={newCustomer.whatsapp_consent} onChange={setNew("whatsapp_consent")} />
+                The customer agreed to receive quotations on WhatsApp
+              </label>
+              <p className="muted small">
+                {digits.length === 10 && lookup.isFetching ? "Checking the number…"
+                  : digits.length === 10 ? "New customer: they're saved together with the quotation."
+                    : "Enter the mobile number first; if they're already a customer, their details appear."}
+              </p>
             </>
           )}
         </section>

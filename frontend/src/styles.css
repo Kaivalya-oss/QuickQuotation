@@ -194,3 +194,6 @@ dialog.modal header h2 { margin: 0; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .toolbar input, .toolbar select { min-width: 0; width: 100%; }
 }
+
+.existing-customer { display: grid; gap: 0.3rem; padding: 0.8rem; border: 1px solid var(--good); border-radius: 8px; }
+.existing-customer p { margin: 0; }
