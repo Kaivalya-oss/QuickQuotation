@@ -16,7 +16,7 @@ from qq.control.db import control_session
 from qq.control.models import AdminSession, PlatformAdmin
 from qq.errors import AppError, not_found, ok, unauthorized
 from qq.secrets_store import decrypt_value, encrypt_value
-from qq.security import (ADMIN_AUDIENCE, ADMIN_MFA_AUDIENCE, issue_jwt, new_recovery_codes, new_token,
+from qq.security import (ADMIN_AUDIENCE, REFRESH_GRACE, ADMIN_MFA_AUDIENCE, issue_jwt, new_recovery_codes, new_token,
                          new_totp_secret, normalise_recovery_code, now, read_jwt, sha256, totp_match_step,
                          totp_uri, verify_password)
 from qq.settings import get_settings
@@ -171,18 +171,24 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     if row is None:
         reused = (await session.execute(select(AdminSession).where(AdminSession.previous_refresh_hash == digest)
                                         .with_for_update())).scalar_one_or_none()
-        if reused is not None and reused.revoked_at is None:
+        if reused is None or reused.revoked_at is not None:
+            raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
+        if reused.last_refreshed_at is None or now() - reused.last_refreshed_at > REFRESH_GRACE:
+            # A spent token presented again: someone may hold a copy. End that whole session.
             reused.revoked_at, reused.revoked_reason = now(), "REFRESH_REUSED"
             await session.commit()
-        raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
+            raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
+        row = reused
     if row.revoked_at or row.expires_at <= now():
         raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
     admin = await session.get(PlatformAdmin, row.admin_id)
     if not admin or admin.status != "ACTIVE":
         raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
     new_refresh = new_token("art_")
-    row.previous_refresh_hash, row.refresh_token_hash = row.refresh_token_hash, sha256(new_refresh)
-    row.last_refreshed_at = now()
+    if row.refresh_token_hash == digest:
+        row.previous_refresh_hash = digest
+        row.last_refreshed_at = now()  # a grace re-presentation does not extend its own window
+    row.refresh_token_hash = sha256(new_refresh)
     await session.commit()
     return ok(_tokens(admin, row, new_refresh))
 

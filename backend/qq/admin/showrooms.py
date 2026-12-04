@@ -134,11 +134,13 @@ async def dashboard(session: AsyncSession = Depends(control_session)):
 async def activity(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                    session: AsyncSession = Depends(control_session)):
     total = (await session.execute(select(func.count()).select_from(PlatformAuditLog))).scalar_one()
-    rows = (await session.execute(select(PlatformAuditLog).order_by(PlatformAuditLog.created_at.desc())
-                                  .offset((page - 1) * page_size).limit(page_size))).scalars().all()
+    rows = (await session.execute(select(PlatformAuditLog, Tenant.name)
+                                  .outerjoin(Tenant, Tenant.id == PlatformAuditLog.tenant_id)
+                                  .order_by(PlatformAuditLog.created_at.desc())
+                                  .offset((page - 1) * page_size).limit(page_size))).tuples().all()
     return ok(_page([{"id": str(r.id), "actor_type": r.actor_type, "action": r.action, "tenant_id":
-                      str(r.tenant_id) if r.tenant_id else None, "target_type": r.target_type,
-                      "target_id": r.target_id, "summary": r.summary, "at": r.created_at} for r in rows],
+                      str(r.tenant_id) if r.tenant_id else None, "showroom": name, "target_type": r.target_type,
+                      "target_id": r.target_id, "summary": r.summary, "at": r.created_at} for r, name in rows],
                     total, page, page_size))
 
 

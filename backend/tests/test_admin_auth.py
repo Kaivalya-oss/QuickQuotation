@@ -1,11 +1,14 @@
 """Platform Admin: one admin only, MFA enrolment and verification, recovery codes, throttling, sessions."""
+from datetime import timedelta
+
 import pytest
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from qq.admin.bootstrap import BootstrapError, create_platform_admin, reset_platform_admin_mfa
 from qq.control.db import control_sessionmaker
-from qq.control.models import PlatformAdmin
-from qq.security import hash_password
+from qq.control.models import AdminSession, PlatformAdmin
+from qq.security import REFRESH_GRACE, hash_password, now, sha256
 from tests.conftest import PASSWORD, H, totp_code
 
 EMAIL = "admin@example.com"
@@ -83,11 +86,23 @@ async def test_refresh_rotates_and_reuse_ends_the_session(admin):
     r = await admin.post(f"{A}/auth/refresh", json={"refresh_token": data["refresh_token"]})
     assert r.status_code == 200
     rotated = r.json()["data"]
+    async with control_sessionmaker()() as s:  # move past the reload grace window
+        await s.execute(update(AdminSession).where(AdminSession.refresh_token_hash == sha256(rotated["refresh_token"]))
+                        .values(last_refreshed_at=now() - REFRESH_GRACE - timedelta(seconds=1)))
+        await s.commit()
     reuse = await admin.post(f"{A}/auth/refresh", json={"refresh_token": data["refresh_token"]})
     assert reuse.status_code == 401 and reuse.json()["error"]["code"] == "SESSION_REVOKED"
     # The reuse ended the whole session: the newer tokens stop working too.
     assert (await admin.post(f"{A}/auth/refresh", json={"refresh_token": rotated["refresh_token"]})).status_code == 401
     assert (await admin.get(f"{A}/me", headers=H(rotated["access_token"]))).status_code == 401
+
+
+async def test_a_reload_that_lost_the_rotated_token_keeps_the_session(admin):
+    data = await enrolled(admin)
+    assert (await admin.post(f"{A}/auth/refresh", json={"refresh_token": data["refresh_token"]})).status_code == 200
+    again = await admin.post(f"{A}/auth/refresh", json={"refresh_token": data["refresh_token"]})
+    assert again.status_code == 200, again.text
+    assert (await admin.get(f"{A}/me", headers=H(again.json()["data"]["access_token"]))).status_code == 200
 
 
 async def test_logout_all_and_session_list(admin):

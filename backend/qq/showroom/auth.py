@@ -11,17 +11,13 @@ from qq.control import throttle
 from qq.control.db import control_session
 from qq.control.models import Tenant, TenantMembership, UserAccount, UserSession
 from qq.errors import AppError, forbidden, ok, unauthorized
-from qq.security import SHOWROOM_AUDIENCE, issue_jwt, new_token, now, sha256, verify_password
+from qq.security import REFRESH_GRACE, SHOWROOM_AUDIENCE, issue_jwt, new_token, now, sha256, verify_password
 from qq.settings import get_settings
 from qq.showroom.context import Caller, current_caller
 
 router = APIRouter(tags=["showroom-auth"])
 
 _ENDED = "Your session has ended. Please sign in again."
-# A page reload can cut off a refresh after the server rotated the token but before the browser stored the new one,
-# so the reloaded page presents the token just replaced. Within this window that is accepted (and rotated again);
-# any later or older re-presentation is treated as theft and ends the session.
-REFRESH_GRACE = timedelta(seconds=30)
 # A member can enter (and see in their list) a showroom in any of these states.
 _ENTERABLE = ("AWAITING_OWNER", "ACTIVE", "PROVISIONING")
 

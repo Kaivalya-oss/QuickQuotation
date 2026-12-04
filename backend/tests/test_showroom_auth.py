@@ -8,8 +8,7 @@ from sqlalchemy import update
 from qq.apps import create_showroom_app
 from qq.control.db import control_sessionmaker
 from qq.control.models import Tenant, TenantMembership, UserSession
-from qq.security import now, sha256
-from qq.showroom.auth import REFRESH_GRACE
+from qq.security import REFRESH_GRACE, now, sha256
 from qq.errors import ok
 from qq.showroom.context import Caller, open_showroom_caller, require_roles
 from tests.conftest import PASSWORD, H, add_member, make_tenant, make_user

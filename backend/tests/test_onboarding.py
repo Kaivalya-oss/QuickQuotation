@@ -192,3 +192,11 @@ async def test_concurrent_provisioning_runs_once(admin, showroom):
     results = await asyncio.gather(*(worker.provision(tid) for _ in range(3)))
     assert results.count("READY") >= 1 and set(results) <= {"READY", "BUSY"}
     assert (await db_row(str(tid))).state == "READY"
+
+
+async def test_activity_names_the_showroom(admin, showroom):
+    token = await admin_token(admin)
+    created = await create_showroom(admin, token)
+    items = (await admin.get(f"{A}/activity", headers=H(token))).json()["data"]["items"]
+    entry = next(i for i in items if i["action"] == "SHOWROOM_CREATED" and i["tenant_id"] == created["id"])
+    assert entry["showroom"] == created["name"]

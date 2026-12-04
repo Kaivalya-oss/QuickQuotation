@@ -25,6 +25,12 @@ MIN_PASSWORD_LENGTH = 12
 _COMMON = {"password1234", "123456789012", "qwertyuiop12", "passwordpassword", "quickquotation", "welcome12345"}
 
 
+# A page reload can cut off a refresh after the server rotated the token but before the browser stored the new one,
+# so the reloaded page presents the token just replaced. Within this window that is accepted (and rotated again);
+# any later or older re-presentation is treated as theft and ends the session.
+REFRESH_GRACE = timedelta(seconds=30)
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc)
 
