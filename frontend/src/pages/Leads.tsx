@@ -159,7 +159,7 @@ export function LeadDetail() {
           <h2>History</h2>
           <ul className="timeline">{activity.data?.map((a) => (
             <li key={a.id}><strong>{titleCase(a.action)}</strong> <span className="muted small">· {when(a.at)} · {nameOf(a.actor) ?? "System"}</span>
-              {a.details && <div className="small muted">{describe(a.details)}</div>}</li>
+              {a.details && <div className="small muted">{describe(a.details, nameOf)}</div>}</li>
           ))}</ul>
         </section>
       </div>
@@ -172,8 +172,27 @@ export function LeadDetail() {
   );
 }
 
-const describe = (d: Record<string, unknown>) => Object.entries(d).filter(([, v]) => v !== null && v !== undefined)
-  .map(([k, v]) => `${titleCase(k)}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PERSON_KEYS = new Set(["assigned_to", "from", "to"]);
+
+/** History details in words: staff ids become names, statuses read naturally, other ids are left out. */
+function describe(d: Record<string, unknown>, nameOf: (id: string | null) => string) {
+  return Object.entries(d).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => {
+    let text: string;
+    if (typeof v === "string" && UUID.test(v)) {
+      if (!PERSON_KEYS.has(k)) return null;
+      text = nameOf(v);
+    } else if (typeof v === "object") {
+      const o = v as { old?: unknown; new?: unknown };
+      text = "old" in o || "new" in o ? `${o.old ?? "—"} → ${o.new ?? "—"}` : JSON.stringify(v);
+    } else if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
+      text = when(v);
+    } else {
+      text = typeof v === "string" && /^[A-Z_]+$/.test(v) ? titleCase(v) : String(v);
+    }
+    return `${titleCase(k)}: ${text}`;
+  }).filter(Boolean).join(" · ");
+}
 
 function StatusDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => void; onDone: () => void }) {
   const options = nextStatuses(lead.status);

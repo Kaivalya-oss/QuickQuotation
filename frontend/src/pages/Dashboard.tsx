@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { useAuth } from "../auth/AuthContext";
-import { rupees, titleCase } from "../components/format";
+import { useAuth, type Role } from "../auth/AuthContext";
+import { roleLabel, rupees, titleCase } from "../components/format";
 
 interface Overview {
   period: { from: string; to: string; months: number };
@@ -94,7 +94,7 @@ export function Dashboard() {
             <tbody>
               {data.team.map((m) => (
                 <tr key={m.membership_id}>
-                  <td>{m.name}<span className="muted small"> · {titleCase(m.role ?? "")}</span></td>
+                  <td>{m.name}<span className="muted small"> · {roleLabel(m.role as Role)}</span></td>
                   <td>{m.quotations_created}</td><td>{m.quotations_accepted}</td><td>{m.open_leads}</td>
                   <td>{m.follow_ups_completed}</td>
                   <td className={m.follow_ups_overdue ? "warn-text" : ""}>{m.follow_ups_overdue}</td>

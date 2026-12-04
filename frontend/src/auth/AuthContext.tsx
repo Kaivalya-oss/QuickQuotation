@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearTokens, hasRefreshToken, refreshSession, setSignedOutHandler, storeTokens, type Tokens } from "../api/client";
 
@@ -34,9 +35,13 @@ function sessionOf(data: Session & Tokens): Session {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  // Cached data belongs to one person in one showroom: drop all of it whenever who or where changes, so the
+  // next person signing in on this browser never sees the previous person's data, even briefly.
+  const forget = useCallback(() => queryClient.clear(), [queryClient]);
 
   useEffect(() => {
-    setSignedOutHandler(() => setSession(null));
+    setSignedOutHandler(() => { forget(); setSession(null); });
     // A reload keeps the session if this tab still holds a refresh token.
     if (!hasRefreshToken()) {
       setLoading(false);
@@ -50,16 +55,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (email: string, password: string) => {
     const data = await api<Session & Tokens>("/api/v1/showroom/auth/login", { body: { email, password } });
     storeTokens(data);
+    forget();
     const s = sessionOf(data);
     setSession(s);
     return s;
-  }, []);
+  }, [forget]);
 
   const selectShowroom = useCallback(async (tenantId: string) => {
     const data = await api<Session & Tokens>("/api/v1/showroom/tenants/select", { body: { tenant_id: tenantId } });
     storeTokens(data);
+    forget();
     setSession(sessionOf(data));
-  }, []);
+  }, [forget]);
 
   const signOut = useCallback(async () => {
     try {
@@ -68,8 +75,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       /* signing out locally regardless */
     }
     clearTokens();
+    forget();
     setSession(null);
-  }, []);
+  }, [forget]);
 
   const value = useMemo(() => ({ session, loading, signIn, selectShowroom, signOut }),
     [session, loading, signIn, selectShowroom, signOut]);

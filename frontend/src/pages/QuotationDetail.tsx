@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { HistoryEvent, Message, Quotation, QuotationDocument, QuotationOption, QuotationStatus } from "../api/types";
@@ -81,7 +81,7 @@ export function QuotationDetail() {
 
       <div className="tabs" role="tablist">
         {(["pricing", "history", "documents", "messages"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+          <button type="button" key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
             {titleCase(t)}</button>
         ))}
       </div>
@@ -148,7 +148,7 @@ function History({ id }: { id: string }) {
             {e.reason && <div className="small">Reason: {e.reason}</div>}
             {e.changes.length > 0 && (
               <div className="small muted">{e.changes.map((c) => `${titleCase(c.field.replace(/^option\d\./, ""))}: ` +
-                `${fmt(c.old)} → ${fmt(c.new)}`).join(" · ")}</div>
+                `${fmt(c.old, c.field)} → ${fmt(c.new, c.field)}`).join(" · ")}</div>
             )}
           </li>
         ))}
@@ -157,8 +157,14 @@ function History({ id }: { id: string }) {
   );
 }
 
-const fmt = (v: unknown) => (v && typeof v === "object" && "amount" in (v as object)
-  ? rupees((v as { amount: string }).amount) : v === null || v === undefined ? "—" : String(v));
+const MONEY_FIELD = /price|total|discount|amount/;
+const fmt = (v: unknown, field = "") => {
+  if (v && typeof v === "object" && "amount" in (v as object)) return rupees((v as { amount: string }).amount);
+  if (v === null || v === undefined) return "—";
+  if (MONEY_FIELD.test(field) && /^-?\d+(\.\d+)?$/.test(String(v))) return rupees(String(v));
+  const s = String(v);
+  return /^[A-Z_]+$/.test(s) ? titleCase(s) : s; // statuses such as ISSUED read as "Issued"
+};
 
 function Documents({ id }: { id: string }) {
   const d = useQuery({ queryKey: ["quotation-extra", id, "documents"],
@@ -184,8 +190,14 @@ function Documents({ id }: { id: string }) {
 }
 
 function Messages({ id }: { id: string }) {
-  const m = useQuery({ queryKey: ["quotation-extra", id, "messages"], refetchInterval: 10_000,
+  const qc = useQueryClient();
+  const m = useQuery({ queryKey: ["quotation-extra", id, "messages"], refetchInterval: 5_000,
     queryFn: () => api<Message[]>(`/api/v1/quotations/${id}/messages`) });
+  // A delivered message moves an issued quotation to Sent on the server: refresh the quotation when that happens.
+  const delivered = m.data?.filter((x) => x.status === "COMPLETED").length ?? 0;
+  useEffect(() => {
+    if (delivered) qc.invalidateQueries({ queryKey: ["quotation", id] });
+  }, [delivered, id, qc]);
   return (
     <section className="card">
       {m.data?.length ? (

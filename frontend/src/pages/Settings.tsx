@@ -14,7 +14,7 @@ export function Settings() {
       <PageHeader title="Settings" />
       <div className="tabs" role="tablist">
         {tabs.map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+          <button type="button" key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
             {{ branding: "Quotation PDF", messaging: "Messaging", legal: "Legal details", subscription: "Subscription" }[t]}
           </button>
         ))}

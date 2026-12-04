@@ -22,7 +22,7 @@ export function Vehicles() {
       <PageHeader title="Vehicles" />
       <div className="tabs" role="tablist">
         {(["variants", "inventory", "offers", "accessories"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+          <button type="button" key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
             {t === "variants" ? "Catalogue" : t[0].toUpperCase() + t.slice(1)}
           </button>
         ))}

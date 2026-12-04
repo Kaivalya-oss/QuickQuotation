@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ApiError } from "./api/client";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { RequireRole } from "./components/guards";
 import { Layout } from "./components/Layout";
 import { Customers } from "./pages/Customers";
 import { Dashboard } from "./pages/Dashboard";
@@ -62,8 +63,8 @@ function App() {
         <Route path="test-rides" element={<TestRides />} />
         <Route path="vehicles" element={<Vehicles />} />
         <Route path="reports" element={<Reports />} />
-        <Route path="team" element={<Team />} />
-        <Route path="settings" element={<Settings />} />
+        <Route path="team" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Team /></RequireRole>} />
+        <Route path="settings" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Settings /></RequireRole>} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="*" element={<NotFound />} />
       </Route>

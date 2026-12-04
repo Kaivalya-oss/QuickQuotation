@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { NavLink, Navigate, Outlet } from "react-router-dom";
+import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { isManager, useAuth, type Role } from "../auth/AuthContext";
 import { roleLabel } from "./format";
+import { PageErrorBoundary } from "./guards";
 import { ThemeSwitch } from "./theme";
 
 interface NavItem {
@@ -32,6 +33,7 @@ interface Inbox {
 
 export function Layout() {
   const { session, signOut } = useAuth();
+  const { pathname } = useLocation();
   const tenant = session?.active_tenant;
   const ready = tenant?.status === "ACTIVE";
   const inbox = useQuery({
@@ -80,7 +82,7 @@ export function Layout() {
             </p>
           </div>
         ) : (
-          <Outlet />
+          <PageErrorBoundary resetKey={pathname}><Outlet /></PageErrorBoundary>
         )}
       </main>
     </div>
