@@ -68,6 +68,8 @@ export function QuotationNew() {
   const [customerSearch, setCustomerSearch] = useState("");
   const customers = useCustomerSearch(customerSearch);
   const [customer, setCustomer] = useState<Customer | null>(null);
+  const [mode, setMode] = useState<"new" | "existing">("new");
+  const [newCustomer, setNewCustomer] = useState({ name: "", phone: "", email: "", city: "", whatsapp_consent: false });
   const [main, setMain] = useState<OptionDraft>(emptyOption);
   const [compare, setCompare] = useState<OptionDraft | null>(null);
   const [custom, setCustom] = useState<{ label: string; amount: string }[]>([]);
@@ -76,8 +78,18 @@ export function QuotationNew() {
   const [notes, setNotes] = useState("");
 
   const create = useMutation({
-    mutationFn: () => api<Quotation>("/api/v1/quotations", { body: {
-      customer_id: customer!.id, variant_id: main.variant_id, accessory_ids: main.accessory_ids,
+    mutationFn: async () => {
+      // A new customer is saved first. If the quotation then fails, the saved customer stays selected, so
+      // fixing the error and saving again doesn't create the customer twice.
+      let target = customer;
+      if (!target) {
+        target = await api<Customer>("/api/v1/customers", { body: { ...newCustomer,
+          email: newCustomer.email || null, city: newCustomer.city || null } });
+        setCustomer(target);
+        qc.invalidateQueries({ queryKey: ["customers"] });
+      }
+      return api<Quotation>("/api/v1/quotations", { body: {
+      customer_id: target.id, variant_id: main.variant_id, accessory_ids: main.accessory_ids,
       offer_id: main.offer_id || null, government_discount: main.government, company_discount: main.company,
       compare_variant_id: compare?.variant_id || null, compare_accessory_ids: compare?.accessory_ids ?? [],
       compare_offer_id: compare?.offer_id || null,
@@ -85,9 +97,13 @@ export function QuotationNew() {
       compare_company_discount: compare ? compare.company : null,
       custom_items: custom.filter((c) => c.label && c.amount), payment_mode: paymentMode,
       valid_until: validUntil || null, notes: notes || null,
-    } }),
+    } });
+    },
     onSuccess: (q) => { qc.invalidateQueries({ queryKey: ["quotations"] }); navigate(`/quotations/${q.id}`); },
   });
+  const customerReady = !!customer || (mode === "new" && !!newCustomer.name.trim() && !!newCustomer.phone.trim());
+  const setNew = (k: keyof typeof newCustomer) => (e: { target: { value: string; checked?: boolean; type?: string } }) =>
+    setNewCustomer({ ...newCustomer, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
 
   return (
     <div className="stack">
@@ -96,18 +112,43 @@ export function QuotationNew() {
         <section className="card stack">
           <h2>Customer</h2>
           {customer ? (
-            <p>{customer.name} · {customer.phone} <button type="button" className="link" onClick={() => setCustomer(null)}>Change</button></p>
+            <p>{customer.name} · {customer.phone}{" "}
+              <button type="button" className="link" onClick={() => { setCustomer(null); setMode("existing"); }}>Change</button></p>
           ) : (
             <>
-              <input type="search" placeholder="Search customers" value={customerSearch}
-                onChange={(e) => setCustomerSearch(e.target.value)} aria-label="Search customers" />
-              <ul className="choice-list">
-                {customers.data?.items.slice(0, 6).map((c) => (
-                  <li key={c.id}><button type="button" onClick={() => setCustomer(c)}>
-                    <strong>{c.name}</strong><span className="muted">{c.phone}</span></button></li>
-                ))}
-              </ul>
-              <p className="muted small">New customer? Add them on the Customers page first.</p>
+              <div className="theme-switch" role="radiogroup" aria-label="Customer">
+                <button type="button" role="radio" aria-checked={mode === "new"} className={mode === "new" ? "on" : ""}
+                  onClick={() => setMode("new")}>New customer</button>
+                <button type="button" role="radio" aria-checked={mode === "existing"} className={mode === "existing" ? "on" : ""}
+                  onClick={() => setMode("existing")}>Existing customer</button>
+              </div>
+              {mode === "new" ? (
+                <>
+                  <div className="grid-2">
+                    <label>Name<input value={newCustomer.name} onChange={setNew("name")} required maxLength={150} /></label>
+                    <label>Mobile<input value={newCustomer.phone} onChange={setNew("phone")} required inputMode="tel"
+                      placeholder="98765 43210" /></label>
+                    <label>Email<input type="email" value={newCustomer.email} onChange={setNew("email")} /></label>
+                    <label>City<input value={newCustomer.city} onChange={setNew("city")} /></label>
+                  </div>
+                  <label className="check">
+                    <input type="checkbox" checked={newCustomer.whatsapp_consent} onChange={setNew("whatsapp_consent")} />
+                    The customer agreed to receive quotations on WhatsApp
+                  </label>
+                  <p className="muted small">The customer is saved together with the quotation.</p>
+                </>
+              ) : (
+                <>
+                  <input type="search" placeholder="Search by name or phone" value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)} aria-label="Search customers" />
+                  <ul className="choice-list">
+                    {customers.data?.items.slice(0, 6).map((c) => (
+                      <li key={c.id}><button type="button" onClick={() => setCustomer(c)}>
+                        <strong>{c.name}</strong><span className="muted">{c.phone}</span></button></li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </>
           )}
         </section>
@@ -148,7 +189,7 @@ export function QuotationNew() {
         </section>
         <ErrorText error={create.error} />
         <div className="actions">
-          <button className="primary" type="submit" disabled={!customer || !main.variant_id || create.isPending}>
+          <button className="primary" type="submit" disabled={!customerReady || !main.variant_id || create.isPending}>
             {create.isPending ? "Creating…" : "Create draft quotation"}</button>
           <span className="muted small">Prices and totals are calculated by the server when you save.</span>
         </div>
