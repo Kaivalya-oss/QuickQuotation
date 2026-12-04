@@ -5,9 +5,20 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { ApiError } from "./api/client";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
+import { Customers } from "./pages/Customers";
 import { Dashboard } from "./pages/Dashboard";
+import { FollowUps } from "./pages/FollowUps";
+import { LeadDetail, Leads } from "./pages/Leads";
 import { Login } from "./pages/Login";
+import { Notifications } from "./pages/Notifications";
+import { QuotationDetail } from "./pages/QuotationDetail";
+import { QuotationNew, Quotations } from "./pages/Quotations";
+import { Reports } from "./pages/Reports";
 import { SelectShowroom } from "./pages/SelectShowroom";
+import { Settings } from "./pages/Settings";
+import { Team } from "./pages/Team";
+import { TestRides } from "./pages/TestRides";
+import { Vehicles } from "./pages/Vehicles";
 import { initTheme } from "./components/theme";
 import "./styles.css";
 
@@ -22,12 +33,12 @@ const queryClient = new QueryClient({
   },
 });
 
-function NotBuiltYet() {
+function NotFound() {
   const { pathname } = useLocation();
   return (
     <div className="card notice">
-      <h2>Coming soon</h2>
-      <p className="muted">The {pathname.slice(1).replace("-", " ")} screens are part of a later step.</p>
+      <h2>Page not found</h2>
+      <p className="muted">There's nothing at {pathname}.</p>
     </div>
   );
 }
@@ -41,7 +52,20 @@ function App() {
       <Route path="/select-showroom" element={<SelectShowroom />} />
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
-        <Route path="*" element={<NotBuiltYet />} />
+        <Route path="quotations" element={<Quotations />} />
+        <Route path="quotations/new" element={<QuotationNew />} />
+        <Route path="quotations/:id" element={<QuotationDetail />} />
+        <Route path="customers" element={<Customers />} />
+        <Route path="leads" element={<Leads />} />
+        <Route path="leads/:id" element={<LeadDetail />} />
+        <Route path="follow-ups" element={<FollowUps />} />
+        <Route path="test-rides" element={<TestRides />} />
+        <Route path="vehicles" element={<Vehicles />} />
+        <Route path="reports" element={<Reports />} />
+        <Route path="team" element={<Team />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="notifications" element={<Notifications />} />
+        <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
