@@ -73,7 +73,7 @@ export function CloseShowroom({ s, onChange }: { s: ShowroomSummary; onChange: (
         <label>Reason (recorded in the activity log)
           <textarea value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} maxLength={500} />
         </label>
-        <label>Type <strong>{s.name}</strong> to confirm
+        <label><span>Type <strong>{s.name}</strong> to confirm</span>
           <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" required />
         </label>
         <ErrorText error={close.error} />
