@@ -84,7 +84,8 @@ export function createClient(config: { refreshPath: string; storageKey: string }
 
   let inflight: Promise<unknown> | null = null;
 
-  /** Uses the stored refresh token to get a new access token. Every caller in the page shares one request: a refresh
+  /** Uses the stored refresh token to get a new access token; null means the session has ended. Throws if the server
+   * can't be reached or is restarting: the session is still good, so nobody is signed out for that. Every caller in the page shares one request: a refresh
    * token works once, and presenting it twice makes the server end the whole session (reuse detection). */
   function refreshSession<T = unknown>(): Promise<T | null> {
     inflight ??= doRefresh().finally(() => (inflight = null));
@@ -103,14 +104,26 @@ export function createClient(config: { refreshPath: string; storageKey: string }
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: token }),
-    });
-    try {
-      const data = await parse<Tokens>(res);
-      storeTokens(data);
-      return data;
-    } catch {
+    }).catch(() => null);
+    if (res?.status === 401) {
       clearTokens();
       return null;
+    }
+    if (!res?.ok) throw new ApiError(res?.status ?? 0, "UNREACHABLE", "Can't reach QuickQuotation. Try again in a moment.");
+    const data = await parse<Tokens>(res);
+    storeTokens(data);
+    return data;
+  }
+
+  /** On page load: keeps trying while the server can't be reached. */
+  async function resumeSession<T = unknown>(onWaiting: () => void): Promise<T | null> {
+    for (;;) {
+      try {
+        return await refreshSession<T>();
+      } catch {
+        onWaiting();
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
     }
   }
 
@@ -151,8 +164,8 @@ export function createClient(config: { refreshPath: string; storageKey: string }
     return parse<T>(res);
   }
 
-  return { api, storeTokens, clearTokens, hasRefreshToken, refreshSession, setSignedOutHandler };
+  return { api, storeTokens, clearTokens, hasRefreshToken, resumeSession, setSignedOutHandler };
 }
 
 const showroom = createClient({ refreshPath: "/api/v1/showroom/auth/refresh", storageKey: "qq.refresh" });
-export const { api, storeTokens, clearTokens, hasRefreshToken, refreshSession, setSignedOutHandler } = showroom;
+export const { api, storeTokens, clearTokens, hasRefreshToken, resumeSession, setSignedOutHandler } = showroom;

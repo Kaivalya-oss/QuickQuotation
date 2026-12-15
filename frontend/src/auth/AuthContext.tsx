@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, clearTokens, hasRefreshToken, refreshSession, setSignedOutHandler, storeTokens, type Tokens } from "../api/client";
+import { api, clearTokens, hasRefreshToken, resumeSession, setSignedOutHandler, storeTokens, type Tokens } from "../api/client";
 
 export type Role = "OWNER" | "HEAD_OF_SALES" | "SALESPERSON";
 
@@ -21,6 +21,8 @@ export interface Session {
 interface AuthState {
   session: Session | null;
   loading: boolean;
+  /** Still loading because the server can't be reached. */
+  waiting: boolean;
   signIn: (email: string, password: string) => Promise<Session>;
   selectShowroom: (tenantId: string) => Promise<void>;
   /** Starts the session an accepted invitation returned. */
@@ -37,6 +39,7 @@ function sessionOf(data: Session & Tokens): Session {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [waiting, setWaiting] = useState(false);
   const queryClient = useQueryClient();
   // Cached data belongs to one person in one showroom: drop all of it whenever who or where changes, so the
   // next person signing in on this browser never sees the previous person's data, even briefly.
@@ -49,7 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
-    refreshSession<Session>()
+    resumeSession<Session>(() => setWaiting(true))
       .then((data) => setSession(data ? sessionOf(data as Session & Tokens) : null))
       .finally(() => setLoading(false));
   }, []);
@@ -89,8 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, [forget]);
 
-  const value = useMemo(() => ({ session, loading, signIn, selectShowroom, adoptSession, signOut }),
-    [session, loading, signIn, selectShowroom, adoptSession, signOut]);
+  const value = useMemo(() => ({ session, loading, waiting, signIn, selectShowroom, adoptSession, signOut }),
+    [session, loading, waiting, signIn, selectShowroom, adoptSession, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

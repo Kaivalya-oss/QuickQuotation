@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Tokens } from "../api/client";
-import { A, api, clearTokens, hasRefreshToken, refreshSession, setSignedOutHandler, storeTokens } from "./api";
+import { A, api, clearTokens, hasRefreshToken, resumeSession, setSignedOutHandler, storeTokens } from "./api";
 
 export interface Admin {
   id: string;
@@ -11,6 +11,8 @@ export interface Admin {
 interface AdminAuthState {
   admin: Admin | null;
   loading: boolean;
+  /** Still loading because the server can't be reached. */
+  waiting: boolean;
   /** Called once two-step verification has produced tokens. */
   completeSignIn: (tokens: Tokens) => Promise<void>;
   signOut: () => Promise<void>;
@@ -24,6 +26,7 @@ const Ctx = createContext<AdminAuthState | null>(null);
 export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const [admin, setAdmin] = useState<Admin | null>(null);
   const [loading, setLoading] = useState(true);
+  const [waiting, setWaiting] = useState(false);
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const forget = useCallback(() => queryClient.clear(), [queryClient]);
@@ -34,7 +37,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
-    refreshSession()
+    resumeSession(() => setWaiting(true))
       .then((tokens) => (tokens ? api<Admin>(`${A}/me`) : null))
       .then((me) => setAdmin(me))
       .catch(() => setAdmin(null))
@@ -59,8 +62,8 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     setAdmin(null);
   }, [forget]);
 
-  const value = useMemo(() => ({ admin, loading, completeSignIn, signOut, recoveryCodesLeft, setRecoveryCodesLeft }),
-    [admin, loading, completeSignIn, signOut, recoveryCodesLeft]);
+  const value = useMemo(() => ({ admin, loading, waiting, completeSignIn, signOut, recoveryCodesLeft, setRecoveryCodesLeft }),
+    [admin, loading, waiting, completeSignIn, signOut, recoveryCodesLeft]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

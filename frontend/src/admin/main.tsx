@@ -39,8 +39,8 @@ function NotFound() {
 }
 
 function App() {
-  const { loading } = useAdminAuth();
-  if (loading) return <p className="muted center">Loading…</p>;
+  const { loading, waiting } = useAdminAuth();
+  if (loading) return <p className="muted center">{waiting ? "Can't reach QuickQuotation. Reconnecting…" : "Loading…"}</p>;
   return (
     <Routes>
       <Route path="/login" element={<AdminLogin />} />

@@ -46,8 +46,8 @@ function NotFound() {
 }
 
 function App() {
-  const { loading } = useAuth();
-  if (loading) return <p className="muted center">Loading…</p>;
+  const { loading, waiting } = useAuth();
+  if (loading) return <p className="muted center">{waiting ? "Can't reach QuickQuotation. Reconnecting…" : "Loading…"}</p>;
   return (
     <Routes>
       <Route path="/login" element={<Login />} />

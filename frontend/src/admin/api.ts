@@ -4,7 +4,7 @@ import { createClient } from "../api/client";
 
 export const A = "/api/v1/admin";
 
-export const { api, storeTokens, clearTokens, hasRefreshToken, refreshSession, setSignedOutHandler } = createClient({
+export const { api, storeTokens, clearTokens, hasRefreshToken, resumeSession, setSignedOutHandler } = createClient({
   refreshPath: `${A}/auth/refresh`,
   storageKey: "qq.admin.refresh",
 });
