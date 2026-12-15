@@ -15,9 +15,9 @@ from qq.control.models import Tenant, TenantMembership, UserAccount
 from qq.security import hash_password, now
 from qq.settings import get_settings
 from qq.showroom.tenant_db import session_for
+from qq.showroom_db.models import StaffProfile  # first: it registers every table module
 from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.crm import CrmActivity, Lead
-from qq.showroom_db.models import StaffProfile
 
 PREFIX = "+9190000"
 FIRST = ("Aarav", "Diya", "Kabir", "Ananya", "Rohan", "Isha", "Vivaan", "Sara", "Arjun", "Pooja", "Karan", "Nisha")

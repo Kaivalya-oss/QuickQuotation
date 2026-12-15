@@ -71,7 +71,7 @@ export function PlanRequests() {
         ))}
       </section>
       {declining && (
-        <Modal open title={`Decline ${declining.showroom}'s request`} onClose={() => setDeclining(null)} busy={reject.isPending}
+        <Modal open submitLabel="Decline" title={`Decline ${declining.showroom}'s request`} onClose={() => setDeclining(null)} busy={reject.isPending}
           onSubmit={() => reason.trim().length >= 3 && reject.mutate()}>
           <label>Reason (the Owner sees this)
             <textarea rows={2} required minLength={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} /></label>

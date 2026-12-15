@@ -79,7 +79,7 @@ export function Plans() {
         })}
       </div>
       {asking && (
-        <Modal open title={`Ask for the ${asking.name} plan`} onClose={() => setAsking(null)} busy={ask.isPending} onSubmit={() => ask.mutate()}>
+        <Modal open submitLabel="Send request" title={`Ask for the ${asking.name} plan`} onClose={() => setAsking(null)} busy={ask.isPending} onSubmit={() => ask.mutate()}>
           <p>{asking.name} is {rupees(asking.price)} a month. Nothing changes or is charged now: we'll contact you about payment first.</p>
           <label>Anything we should know? (optional)
             <textarea rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></label>

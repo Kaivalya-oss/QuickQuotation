@@ -215,7 +215,7 @@ code.secret { display: block; margin-top: 0.4rem; font-size: 1rem; letter-spacin
 .notice.success { max-width: none; }
 .notice.trial { margin-bottom: 1rem; }
 .good-text { color: var(--good); font-weight: 600; }
-label.inline { display: inline-flex; align-items: center; gap: 0.5rem; grid-auto-flow: column; }
+label.inline { display: inline-flex; white-space: nowrap; align-items: center; gap: 0.5rem; grid-auto-flow: column; }
 .upsell { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 0.9rem 1rem;
   background: var(--accent-soft); border-radius: 8px; }
 .upsell > div { flex: 1 1 260px; }

@@ -52,7 +52,7 @@ export function Dashboard() {
       {!!quiet.data?.count && (
         <div className="card notice warn" role="status">
           <span><QuietHeadline q={quiet.data} /></span>
-          <Link to="/insights">See who</Link>
+          <Link to="/insights" style={{ whiteSpace: "nowrap" }}>{quiet.data.included ? "See who" : "Find out more"}</Link>
         </div>
       )}
 
