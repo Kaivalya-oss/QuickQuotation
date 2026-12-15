@@ -38,7 +38,7 @@ function TrialNotice() {
   if (!b?.trial_ends_at) return null;
   const left = b.trial_days_left ?? 0;
   return (
-    <div className={`card notice${b.read_only || left <= 3 ? " warn" : " success"}`} role="status">
+    <div className={`card notice trial${b.read_only || left <= 3 ? " warn" : " success"}`} role="status">
       <span>
         {b.read_only
           ? "Your free trial has ended. You can still view and export everything; your first payment restores full access."

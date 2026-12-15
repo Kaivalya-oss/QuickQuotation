@@ -80,7 +80,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem;
   box-shadow: var(--shadow); }
-.stack { display: grid; gap: 1rem; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 
 /* Sign-in */
@@ -91,7 +91,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .choice-list button { width: 100%; display: flex; justify-content: space-between; gap: 1rem; text-align: left; }
 
 /* Shell */
-.shell { display: grid; grid-template-columns: 230px 1fr; min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-height: 100vh; }
 .sidebar { background: var(--surface); border-right: 1px solid var(--line); padding: 1.1rem 0.9rem; display: flex;
   flex-direction: column; gap: 1rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .showroom { display: grid; padding: 0.6rem; background: var(--accent-soft); border-radius: 8px; }
@@ -132,7 +132,7 @@ th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(
 th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
 
 @media (max-width: 800px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar nav { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
   .content { padding: 1rem; }
@@ -213,5 +213,6 @@ code.secret { display: block; margin-top: 0.4rem; font-size: 1rem; letter-spacin
 .notice.warn { border-color: var(--warn); max-width: none; display: flex; justify-content: space-between; gap: 1rem;
   align-items: baseline; }
 .notice.success { max-width: none; }
+.notice.trial { margin-bottom: 1rem; }
 tr.changed td:first-child { font-weight: 600; }
 dl.facts + h3 { margin-top: 1rem; }
