@@ -35,10 +35,10 @@ class SendIn(BaseModel):
 
 
 def message_dict(m: OutboundMessage, history: list[MessageStatusHistory] | None = None) -> dict:
-    data = {"id": str(m.id), "channel": m.channel, "status": m.status, "recipient": m.recipient,
+    data = {"id": str(m.id), "kind": m.kind, "channel": m.channel, "status": m.status, "recipient": m.recipient,
             "quotation_id": str(m.quotation_id), "quotation_version": m.quotation_version,
             "document_id": str(m.document_id) if m.document_id else None, "attempts": m.attempts,
-            "error_code": m.error_code, "dispatched_at": m.dispatched_at, "sent_by": str(m.sent_by_membership_id),
+            "error_code": m.error_code, "dispatched_at": m.dispatched_at, "sent_by": str(m.sent_by_membership_id) if m.sent_by_membership_id else None,
             "created_at": m.created_at}
     if history is not None:
         data["history"] = [{"status": h.status, "detail": h.detail, "at": h.created_at} for h in history]

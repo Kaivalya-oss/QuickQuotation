@@ -52,7 +52,7 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("pdf.advanced_branding", Kind.RESTRICTED, "PDFs with your footer text and signature"),
     Feature("pdf.custom_template", Kind.RESTRICTED, "Custom PDF template", available=False),
     Feature("reminders.configurable", Kind.RESTRICTED, "Configurable reminder intervals", available=False),
-    Feature("reminders.customer", Kind.RESTRICTED, "Automatic reminders to customers", available=False),
+    Feature("reminders.customer", Kind.RESTRICTED, "Automatic email reminders to customers"),
     Feature("leads.inactivity_detection", Kind.RESTRICTED, "Leads gone quiet, with daily alerts"),
     Feature("reports.unattended_leads", Kind.RESTRICTED, "Unattended leads by salesperson"),
     Feature("leads.auto_escalation", Kind.RESTRICTED, "Automatic lead escalation", available=False),

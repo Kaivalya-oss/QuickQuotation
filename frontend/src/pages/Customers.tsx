@@ -7,8 +7,8 @@ import { day } from "../components/format";
 import { Empty, ErrorText, Modal, PageHeader, Pager } from "../components/ui";
 
 type Draft = { name: string; phone: string; email: string; address: string; city: string; notes: string;
-  whatsapp_consent: boolean };
-const blank: Draft = { name: "", phone: "", email: "", address: "", city: "", notes: "", whatsapp_consent: false };
+  whatsapp_consent: boolean; reminders: boolean };
+const blank: Draft = { name: "", phone: "", email: "", address: "", city: "", notes: "", whatsapp_consent: false, reminders: true };
 
 export function useCustomerSearch(search: string, page = 1) {
   return useQuery({
@@ -76,6 +76,7 @@ export function CustomerForm({ customer, onClose, onSaved }: {
   const [d, setD] = useState<Draft>(customer ? {
     name: customer.name, phone: customer.phone, email: customer.email ?? "", address: customer.address ?? "",
     city: customer.city ?? "", notes: customer.notes ?? "", whatsapp_consent: customer.whatsapp_consent,
+    reminders: customer.reminders,
   } : blank);
   const save = useMutation({
     mutationFn: () => {
@@ -88,7 +89,7 @@ export function CustomerForm({ customer, onClose, onSaved }: {
     onSuccess: (c) => { qc.invalidateQueries({ queryKey: ["customers"] }); onSaved?.(c); onClose(); },
   });
   const set = (k: keyof Draft) => (e: { target: { value: string; checked?: boolean } }) =>
-    setD({ ...d, [k]: k === "whatsapp_consent" ? !!e.target.checked : e.target.value });
+    setD({ ...d, [k]: k === "whatsapp_consent" || k === "reminders" ? !!e.target.checked : e.target.value });
 
   return (
     <Modal open title={customer ? "Edit customer" : "New customer"} onClose={onClose} busy={save.isPending}
@@ -106,6 +107,11 @@ export function CustomerForm({ customer, onClose, onSaved }: {
       <label className="check">
         <input type="checkbox" checked={d.whatsapp_consent} onChange={set("whatsapp_consent")} />
         The customer agreed to receive quotations on WhatsApp
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={d.reminders} onChange={set("reminders")} />
+        Automatic reminder emails
+        {customer?.reminders_off_by === "CUSTOMER" && <span className="warn-text small">(stopped by the customer)</span>}
       </label>
       <ErrorText error={save.error} />
     </Modal>

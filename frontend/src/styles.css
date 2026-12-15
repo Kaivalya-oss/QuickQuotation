@@ -220,6 +220,8 @@ label.inline { display: inline-flex; white-space: nowrap; align-items: center; g
   background: var(--accent-soft); border-radius: 8px; }
 .upsell > div { flex: 1 1 260px; }
 .upsell p { margin: 0.2rem 0; }
+.mail-example { border: 1px solid var(--line); border-radius: 8px; padding: 0.8rem 1rem; }
+.mail-example p { white-space: pre-line; margin: 0.5rem 0 0; }
 .plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; align-items: start; }
 .plan.current { border-color: var(--accent); }
 .funnel { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }

@@ -40,6 +40,7 @@ class CustomerIn(BaseModel):
     city: str | None = Field(None, max_length=100)
     notes: str | None = Field(None, max_length=2000)
     whatsapp_consent: bool = False
+    reminders: bool | None = None  # automatic reminders by email; left as it is when not given
 
     @field_validator("phone")
     @classmethod
@@ -50,7 +51,8 @@ class CustomerIn(BaseModel):
 def customer_dict(c: Customer) -> dict:
     return {"id": str(c.id), "name": c.name, "phone": c.phone, "email": c.email, "address": c.address,
             "city": c.city, "notes": c.notes, "whatsapp_consent": c.whatsapp_consent and c.opted_out_at is None,
-            "opted_out": c.opted_out_at is not None, "created_by": str(c.created_by_membership_id),
+            "opted_out": c.opted_out_at is not None,
+            "reminders": c.reminders_off_at is None, "reminders_off_by": c.reminders_off_by, "created_by": str(c.created_by_membership_id),
             "created_at": c.created_at, "updated_at": c.updated_at}
 
 
@@ -84,6 +86,13 @@ def _apply_consent(c: Customer, consent: bool, source: str) -> None:
         c.whatsapp_consent = False
 
 
+def _apply_reminders(c: Customer, wanted: bool | None) -> None:
+    if wanted is False and c.reminders_off_at is None:
+        c.reminders_off_at, c.reminders_off_by = now(), "STAFF"
+    elif wanted and c.reminders_off_at is not None:
+        c.reminders_off_at = c.reminders_off_by = None
+
+
 @router.get("/customers")
 async def list_customers(search: str | None = None, paging: Paging = Depends(),
                          ctx: Ctx = Depends(business(*ALL_ROLES))):
@@ -101,8 +110,9 @@ async def get_customer(customer_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_
 
 @router.post("/customers", status_code=201)
 async def create_customer(body: CustomerIn, ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
-    c = Customer(**body.model_dump(exclude={"whatsapp_consent"}), created_by_membership_id=ctx.mid)
+    c = Customer(**body.model_dump(exclude={"whatsapp_consent", "reminders"}), created_by_membership_id=ctx.mid)
     _apply_consent(c, body.whatsapp_consent, "STAFF_RECORDED")
+    _apply_reminders(c, body.reminders)
     ctx.db.add(c)
     await ctx.touch_profile()
     await ctx.db.flush()
@@ -115,9 +125,10 @@ async def create_customer(body: CustomerIn, ctx: Ctx = Depends(business(*ALL_ROL
 async def update_customer(customer_id: uuid.UUID, body: CustomerIn,
                           ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
     c = await get_visible(ctx, customer_id, lock=True)
-    for key, value in body.model_dump(exclude={"whatsapp_consent"}).items():
+    for key, value in body.model_dump(exclude={"whatsapp_consent", "reminders"}).items():
         setattr(c, key, value)
     _apply_consent(c, body.whatsapp_consent, "STAFF_RECORDED")
+    _apply_reminders(c, body.reminders)
     ctx.log("CUSTOMER_UPDATED", "customer", c.id)
     await ctx.db.commit()
     return ok(customer_dict(c))

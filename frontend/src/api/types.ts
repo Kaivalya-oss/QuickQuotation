@@ -2,7 +2,8 @@
 
 export interface Customer {
   id: string; name: string; phone: string; email: string | null; address: string | null; city: string | null;
-  notes: string | null; whatsapp_consent: boolean; opted_out: boolean; created_by: string; created_at: string;
+  notes: string | null; whatsapp_consent: boolean; opted_out: boolean;
+  reminders: boolean; reminders_off_by: "CUSTOMER" | "STAFF" | null; created_by: string; created_at: string;
 }
 
 export interface Brand { id: string; name: string }
@@ -43,7 +44,7 @@ export interface HistoryEvent {
 }
 export interface QuotationDocument { id: string; version: number; generated_at: string; source: string; size_bytes: number }
 export interface Message {
-  id: string; channel: "EMAIL" | "WHATSAPP"; status: string; recipient: string; quotation_version: number;
+  id: string; kind: "QUOTATION" | "QUOTATION_EXPIRING" | "TEST_RIDE"; channel: "EMAIL" | "WHATSAPP"; status: string; recipient: string; quotation_version: number;
   attempts: number; error_code: string | null; dispatched_at: string | null; created_at: string;
   history?: { status: string; detail: string | null; at: string }[];
 }

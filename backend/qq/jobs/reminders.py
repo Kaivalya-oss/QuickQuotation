@@ -14,6 +14,8 @@ when set, SCHEDULED follow-ups that many hours overdue are marked MISSED by the 
 
 Where the plan includes leads.inactivity_detection, each person is told once a day, from QUIET_DIGEST_HOUR (IST,
 default 9), how many of their leads have gone quiet; managers get the whole showroom's number.
+
+It also queues the automatic emails to customers (messaging/reminders.py); the messaging job sends them.
 """
 import argparse
 import asyncio
@@ -29,6 +31,8 @@ from sqlalchemy import select
 from qq.control.db import control_sessionmaker
 from qq.control.entitlements import resolve
 from qq.control.models import Tenant, TenantDatabase, TenantMembership
+from qq.messaging import reminders
+from qq.messaging.policy import FEATURE_KEYS, LIMIT_KEYS
 from qq.security import now
 from qq.settings import BACKEND_DIR
 from qq.showroom.crm_common import activity
@@ -52,6 +56,7 @@ class PassResult:
     created: int = 0
     marked_missed: int = 0
     released: int = 0
+    customer_emails: int = 0
     failed: int = 0
 
 
@@ -62,6 +67,7 @@ class Showroom:
     managers: set[uuid.UUID]
     former: dict[uuid.UUID, str]  # inactive membership id -> deactivation stamp
     quiet_alerts: bool
+    reminder_emails: int  # monthly email allowance, or 0 when the plan has no reminders to customers
 
 
 async def _eligible_showrooms() -> list[Showroom]:
@@ -82,7 +88,9 @@ async def _eligible_showrooms() -> list[Showroom]:
                 managers={m.id for m in members if m.status == "ACTIVE" and m.role in ("OWNER", "HEAD_OF_SALES")},
                 former={m.id: (m.deactivated_at.isoformat() if m.deactivated_at else "unknown")
                         for m in members if m.status != "ACTIVE"},
-                quiet_alerts=plan.allows("leads.inactivity_detection")))
+                quiet_alerts=plan.allows("leads.inactivity_detection"),
+                reminder_emails=plan.limit(LIMIT_KEYS["EMAIL"])
+                if plan.allows(reminders.FEATURE) and plan.allows(FEATURE_KEYS["EMAIL"]) else 0))
     return out
 
 
@@ -187,6 +195,9 @@ async def run_once(cfg: ReminderSettings | None = None) -> PassResult:
             result.created += created
             result.marked_missed += missed
             result.released += released
+            if room.reminder_emails:
+                async with control_sessionmaker()() as control, await session_for(room.tenant_id) as db:
+                    result.customer_emails += await reminders.queue(control, db, room.tenant_id, room.reminder_emails)
         except Exception:  # one showroom's failure never stops the others
             result.failed += 1
             log.exception("Reminder pass failed for showroom %s", room.tenant_id)

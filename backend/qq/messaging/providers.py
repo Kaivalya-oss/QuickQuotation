@@ -55,6 +55,7 @@ class Message:
     sender_name: str
     reply_to: str | None
     attachment: tuple[str, bytes, str] | None  # (filename, data, mime type)
+    unsubscribe_url: str | None = None  # automatic messages only
 
 
 class NotConfigured(Exception):
@@ -80,6 +81,8 @@ class SmtpEmailProvider:
         email["Message-ID"] = f"<{msg.message_id}@quickquotation>"
         if msg.reply_to:
             email["Reply-To"] = msg.reply_to
+        if msg.unsubscribe_url:
+            email["List-Unsubscribe"] = f"<{msg.unsubscribe_url}>"
         email.set_content(msg.text)
         if msg.attachment:
             name, data, mime = msg.attachment

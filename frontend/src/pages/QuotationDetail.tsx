@@ -206,7 +206,7 @@ function Messages({ id }: { id: string }) {
         <table>
           <thead><tr><th>Channel</th><th>To</th><th>Status</th><th>Sent</th><th>Note</th></tr></thead>
           <tbody>{m.data.map((msg) => (
-            <tr key={msg.id}><td>{titleCase(msg.channel)}</td><td>{msg.recipient}</td><td><Status value={msg.status} /></td>
+            <tr key={msg.id}><td>{titleCase(msg.channel)}{msg.kind !== "QUOTATION" && <span className="muted small"> · automatic reminder</span>}</td><td>{msg.recipient}</td><td><Status value={msg.status} /></td>
               <td>{when(msg.dispatched_at)}</td><td className="small muted">{msg.error_code ?? ""}</td></tr>
           ))}</tbody>
         </table>

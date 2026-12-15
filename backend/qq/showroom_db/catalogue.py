@@ -34,6 +34,11 @@ class Customer(ShowroomBase):
     consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consent_source: Mapped[str | None] = mapped_column(String(60))
     opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Automatic reminders by email: the token is in the "stop" link; off_by is CUSTOMER or STAFF.
+    reminders_token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, unique=True,
+                                                       server_default=text("gen_random_uuid()"))
+    reminders_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reminders_off_by: Mapped[str | None] = mapped_column(String(10))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()

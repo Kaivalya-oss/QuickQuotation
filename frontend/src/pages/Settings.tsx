@@ -5,10 +5,11 @@ import { api, ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { day, rupees, titleCase, when } from "../components/format";
 import { Empty, ErrorText, PageHeader, Status, SubscriptionStatus, openPdf } from "../components/ui";
+import { CustomerReminders } from "./CustomerReminders";
 
 export function Settings() {
   const owner = useAuth().session?.active_tenant?.role === "OWNER";
-  const tabs = ["branding", "messaging", ...(owner ? ["legal", "subscription"] : [])] as const;
+  const tabs = ["branding", "reminders", "messaging", ...(owner ? ["legal", "subscription"] : [])] as const;
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") ?? "";
   const tab = (tabs as readonly string[]).includes(asked) ? asked : "branding";
@@ -19,11 +20,12 @@ export function Settings() {
       <div className="tabs" role="tablist">
         {tabs.map((t) => (
           <button type="button" key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-            {{ branding: "Quotation PDF", messaging: "Messaging", legal: "Legal details", subscription: "Subscription" }[t]}
+            {{ branding: "Quotation PDF", reminders: "Customer reminders", messaging: "Messaging", legal: "Legal details", subscription: "Subscription" }[t]}
           </button>
         ))}
       </div>
       {tab === "branding" && <Branding />}
+      {tab === "reminders" && <CustomerReminders />}
       {tab === "messaging" && <Messaging />}
       {tab === "legal" && owner && <Legal />}
       {tab === "subscription" && owner && <Subscription />}

@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { RequireRole } from "./components/guards";
 import { Layout } from "./components/Layout";
 import { Customers } from "./pages/Customers";
+import { StopReminders } from "./pages/StopReminders";
 import { Dashboard } from "./pages/Dashboard";
 import { AcceptInvitation } from "./pages/AcceptInvitation";
 import { FollowUps } from "./pages/FollowUps";
@@ -55,6 +56,7 @@ function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/select-showroom" element={<SelectShowroom />} />
       <Route path="/showroom/invite" element={<AcceptInvitation />} />
+      <Route path="/stop-reminders/:tenant/:token" element={<StopReminders />} />
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="quotations" element={<Quotations />} />

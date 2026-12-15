@@ -13,6 +13,8 @@ Per showroom, one at a time, each in its own database session:
    Sent -> COMPLETED (an ISSUED quotation becomes SENT; the dispatch is recorded in its audit history);
    Transient -> RETRYABLE with exponential backoff, DEAD_LETTER after max_attempts; Permanent -> DEAD_LETTER;
    Unknown -> UNKNOWN_OUTCOME.
+Automatic reminders to customers (kind <> QUOTATION) are only sent outside quiet hours, and are CANCELLED if they
+no longer apply by then. They never touch the quotation itself.
 The allowance cache in the control plane is refreshed from the showroom's records afterwards.
 """
 import argparse
@@ -28,12 +30,14 @@ from sqlalchemy import or_, select
 from qq.control.db import control_sessionmaker
 from qq.control.models import Tenant, TenantDatabase
 from qq.messaging.policy import refresh_cache
+from qq.messaging.reminders import compose, not_in_quiet_hours, still_wanted, stop_url
 from qq.messaging.providers import Message, NotConfigured, Permanent, Sent, Transient, Unknown, provider_for
 from qq.security import now
 from qq.showroom.notifications import push
 from qq.showroom.quotation_service import read_document, record, snapshot
 from qq.showroom.tenant_db import session_for
 from qq.showroom_db.branding import ShowroomBranding
+from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.messaging import MessageStatusHistory, OutboundMessage
 from qq.showroom_db.quotations import Quotation, QuotationDocument
 
@@ -72,6 +76,8 @@ async def _complete(db, m: OutboundMessage, provider_id: str) -> None:
     m.lease_token = m.leased_until = m.next_retry_at = m.unknown_since = None
     m.error_code = m.error_message = None
     _history(db, m, "COMPLETED", provider_id)
+    if m.kind != "QUOTATION":
+        return
     quote = await db.get(Quotation, m.quotation_id, with_for_update=True)
     ctx = WorkerCtx(db=db, mid=m.sent_by_membership_id)
     changes = None
@@ -88,6 +94,8 @@ async def _dead(db, m: OutboundMessage, code: str, detail: str) -> None:
     m.status, m.error_code, m.error_message = "DEAD_LETTER", code, detail
     m.lease_token = m.leased_until = m.next_retry_at = None
     _history(db, m, "DEAD_LETTER", f"{code}: {detail}")
+    if m.sent_by_membership_id is None:  # an automatic reminder: nobody is waiting for it
+        return
     await push(db, recipient=m.sent_by_membership_id, type_="MESSAGE_FAILED",
                title=f"A {m.channel.lower()} message wasn't sent", body=detail,
                link=f"/quotations/{m.quotation_id}", subject_type=None, subject_id=None,
@@ -119,13 +127,19 @@ async def _apply(db, m: OutboundMessage, outcome, result: PassResult) -> None:
         result.dead += 1
 
 
-async def _build(db, m: OutboundMessage, tenant_name: str) -> Message:
+async def _build(db, m: OutboundMessage, tenant_id: uuid.UUID, tenant_name: str) -> Message:
+    branding = await db.get(ShowroomBranding, 1)
+    sender = (branding.display_name if branding and branding.display_name else None) or tenant_name
+    reply_to = branding.contact_email if branding else None
+    if m.kind != "QUOTATION":
+        link = stop_url(tenant_id, await db.get(Customer, m.customer_id))
+        subject, text = compose(m.kind, m.parameters, m.recipient_name, sender, branding, link)
+        return Message(message_id=m.id, to=m.recipient, to_name=m.recipient_name, subject=subject, text=text,
+                       sender_name=sender, reply_to=reply_to, attachment=None, unsubscribe_url=link)
     doc = await db.get(QuotationDocument, m.document_id) if m.document_id else None
     if doc is None:
         raise ValueError("DOCUMENT_MISSING")
     pdf = read_document(doc)  # raises if the stored PDF fails its integrity check
-    branding = await db.get(ShowroomBranding, 1)
-    sender = (branding.display_name if branding and branding.display_name else None) or tenant_name
     p = m.parameters
     text = (f"Dear {p['customer_name']},\n\nPlease find attached quotation {p['quotation_number']} for "
             f"{p['vehicle_name']}" + (" and the vehicle you compared it with" if p.get("comparison") else "") +
@@ -134,7 +148,7 @@ async def _build(db, m: OutboundMessage, tenant_name: str) -> Message:
             + f"\n\nRegards,\n{sender}")
     return Message(message_id=m.id, to=m.recipient, to_name=m.recipient_name,
                    subject=f"Quotation {p['quotation_number']} from {sender}", text=text, sender_name=sender,
-                   reply_to=branding.contact_email if branding else None,
+                   reply_to=reply_to,
                    attachment=(f"{p['quotation_number']}.pdf", pdf, "application/pdf"))
 
 
@@ -181,7 +195,7 @@ async def process_showroom(tenant_id: uuid.UUID, tenant_name: str, result: PassR
         # 3. Claim and send.
         due = or_(OutboundMessage.next_retry_at.is_(None), OutboundMessage.next_retry_at <= current)
         claimed = (await db.execute(select(OutboundMessage).where(
-            OutboundMessage.status.in_(("PENDING", "RETRYABLE")), due)
+            OutboundMessage.status.in_(("PENDING", "RETRYABLE")), due, not_in_quiet_hours(current))
             .order_by(OutboundMessage.created_at).limit(BATCH).with_for_update(skip_locked=True))).scalars().all()
         token = uuid.uuid4()
         for m in claimed:
@@ -192,8 +206,13 @@ async def process_showroom(tenant_id: uuid.UUID, tenant_name: str, result: PassR
         for m in claimed:
             touched.add((m.channel, m.period_key))
             try:
+                if m.kind != "QUOTATION" and not await still_wanted(db, m):
+                    m.status, m.lease_token, m.leased_until = "CANCELLED", None, None
+                    _history(db, m, "CANCELLED", "No longer needed")
+                    await db.commit()
+                    continue
                 provider = provider_for(m.channel)
-                message = await _build(db, m, tenant_name)
+                message = await _build(db, m, tenant_id, tenant_name)
                 outcome = await provider.send(message)
             except NotConfigured as exc:
                 outcome = Transient("PROVIDER_NOT_CONFIGURED")
