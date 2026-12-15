@@ -1,5 +1,6 @@
 """Passwords, opaque tokens, JWTs and TOTP."""
 import hashlib
+import hmac
 import os
 import secrets
 import uuid
@@ -21,8 +22,9 @@ else:
 _DUMMY_HASH = _hasher.hash("qq-timing-equaliser")
 
 # A page reload can cut off a refresh after the server rotated the token but before the browser stored the new one,
-# so the reloaded page presents the token just replaced. Within this window that is accepted (and rotated again);
-# any later or older re-presentation is treated as theft and ends the session.
+# so the reloaded page presents the token just replaced. Within this window that is accepted and gets the SAME new
+# token (see next_refresh_token), so it doesn't matter which of the two requests arrives first. Any later or older
+# re-presentation is treated as theft and ends the session.
 REFRESH_GRACE = timedelta(seconds=30)
 
 
@@ -63,6 +65,11 @@ def _key(audience: str) -> str:
     if audience == SHOWROOM_AUDIENCE:
         return required(s.showroom_jwt_key, "SHOWROOM_JWT_SIGNING_KEY")
     return required(s.admin_jwt_key, "ADMIN_JWT_SIGNING_KEY")
+
+
+def next_refresh_token(audience: str, token: str, prefix: str) -> str:
+    """The token that replaces `token`. Always the same one, and only the server can work it out."""
+    return prefix + hmac.new(_key(audience).encode(), f"next-refresh:{token}".encode(), hashlib.sha256).hexdigest()
 
 
 def issue_jwt(audience: str, claims: dict, ttl_seconds: int) -> str:

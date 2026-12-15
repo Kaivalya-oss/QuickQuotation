@@ -17,7 +17,7 @@ from qq.control.models import AdminSession, AdminSpentToken, PlatformAdmin
 from qq.errors import AppError, not_found, ok, unauthorized
 from qq.secrets_store import decrypt_value, encrypt_value
 from qq.security import (ADMIN_AUDIENCE, REFRESH_GRACE, ADMIN_MFA_AUDIENCE, issue_jwt, new_recovery_codes, new_token,
-                         new_totp_secret, normalise_recovery_code, now, read_jwt, sha256, totp_match_step,
+                         next_refresh_token, new_totp_secret, normalise_recovery_code, now, read_jwt, sha256, totp_match_step,
                          totp_uri, verify_password)
 from qq.settings import get_settings
 
@@ -174,6 +174,7 @@ async def mfa_verify(body: VerifyIn, request: Request, session: AsyncSession = D
 @router.post("/refresh")
 async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_session)):
     digest = sha256(body.refresh_token)
+    new_refresh = next_refresh_token(ADMIN_AUDIENCE, body.refresh_token, "art_")
     row = (await session.execute(select(AdminSession).where(AdminSession.refresh_token_hash == digest)
                                  .with_for_update())).scalar_one_or_none()
     if row is None:
@@ -183,7 +184,8 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
         reused = await session.get(AdminSession, session_id, with_for_update=True) if session_id else None
         if reused is None or reused.revoked_at is not None:
             raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
-        if reused.previous_refresh_hash != digest or now() - reused.last_refreshed_at > REFRESH_GRACE:
+        if (reused.previous_refresh_hash != digest or now() - reused.last_refreshed_at > REFRESH_GRACE
+                or reused.refresh_token_hash != sha256(new_refresh)):
             # A spent token presented again: someone may hold a copy. End that whole session.
             reused.revoked_at, reused.revoked_reason = now(), "REFRESH_REUSED"
             await session.commit()
@@ -194,12 +196,10 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     admin = await session.get(PlatformAdmin, row.admin_id)
     if not admin or admin.status != "ACTIVE":
         raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
-    new_refresh = new_token("art_")
-    if row.refresh_token_hash == digest:
-        row.previous_refresh_hash = digest
-        row.last_refreshed_at = now()  # a grace re-presentation does not extend its own window
-    session.add(AdminSpentToken(token_hash=row.refresh_token_hash, session_id=row.id))  # the one being replaced
-    row.refresh_token_hash = sha256(new_refresh)
+    if row.refresh_token_hash == digest:  # otherwise already replaced, moments ago: the same answer again
+        session.add(AdminSpentToken(token_hash=digest, session_id=row.id))
+        row.previous_refresh_hash, row.refresh_token_hash = digest, sha256(new_refresh)
+        row.last_refreshed_at = now()
     await session.commit()
     return ok(_tokens(admin, row, new_refresh))
 

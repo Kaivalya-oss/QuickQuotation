@@ -1,4 +1,5 @@
 """Showroom sign-in: session-bound showroom, rotation, immediate effect of deactivation and suspension."""
+import asyncio
 from datetime import timedelta
 
 from fastapi import Depends
@@ -96,11 +97,28 @@ async def test_a_reload_that_lost_the_rotated_token_keeps_the_session(showroom):
     assert (await showroom.get(f"{S}/me", headers=H(latest["access_token"]))).status_code == 200
     r = await showroom.post(f"{S}/auth/refresh", json={"refresh_token": latest["refresh_token"]})
     assert r.status_code == 200
-    # The response that was lost was never stored, so if it turns up someone else has it: the session ends.
-    lost = first.json()["data"]["refresh_token"]
-    assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": lost})).status_code == 401
+    # Once the session has moved on, the old token means someone else has it: the session ends.
+    assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": data["refresh_token"]})).status_code == 401
     newest = r.json()["data"]["refresh_token"]
     assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": newest})).status_code == 401
+
+
+async def test_two_refreshes_crossing_leave_both_answers_usable(showroom):
+    """The page reloads while its refresh is on the way, and the two arrive in either order: whichever answer the
+    browser kept must still work much later."""
+    for kept in (0, 1):
+        user = await make_user()
+        await add_member(await make_tenant(), user)
+        old = (await login(showroom, user))["refresh_token"]
+        answers = await asyncio.gather(*(showroom.post(f"{S}/auth/refresh", json={"refresh_token": old})
+                                         for _ in range(2)))
+        assert [a.status_code for a in answers] == [200, 200]
+        token = answers[kept].json()["data"]["refresh_token"]
+        async with control_sessionmaker()() as s:
+            await s.execute(update(UserSession).where(UserSession.refresh_token_hash == sha256(token))
+                            .values(last_refreshed_at=now() - timedelta(minutes=10)))
+            await s.commit()
+        assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": token})).status_code == 200
 
 
 async def test_deactivation_ends_the_session_on_the_next_request():

@@ -11,7 +11,8 @@ from qq.control import throttle
 from qq.control.db import control_session
 from qq.control.models import Tenant, TenantMembership, UserAccount, UserSession, UserSpentToken
 from qq.errors import AppError, forbidden, ok, unauthorized
-from qq.security import REFRESH_GRACE, SHOWROOM_AUDIENCE, issue_jwt, new_token, now, sha256, verify_password
+from qq.security import (REFRESH_GRACE, SHOWROOM_AUDIENCE, issue_jwt, new_token, next_refresh_token, now, sha256,
+                         verify_password)
 from qq.settings import get_settings
 from qq.showroom.context import Caller, current_caller
 
@@ -102,6 +103,7 @@ async def login(body: LoginIn, request: Request, session: AsyncSession = Depends
 @router.post("/auth/refresh")
 async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_session)):
     digest = sha256(body.refresh_token)
+    new_refresh = next_refresh_token(SHOWROOM_AUDIENCE, body.refresh_token, "rt_")
     row = (await session.execute(select(UserSession).where(UserSession.refresh_token_hash == digest)
                                  .with_for_update())).scalar_one_or_none()
     if row is None:
@@ -111,7 +113,8 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
         reused = await session.get(UserSession, session_id, with_for_update=True) if session_id else None
         if reused is None or reused.revoked_at is not None:
             raise unauthorized(_ENDED, "SESSION_REVOKED")
-        if reused.previous_refresh_hash != digest or now() - reused.last_refreshed_at > REFRESH_GRACE:
+        if (reused.previous_refresh_hash != digest or now() - reused.last_refreshed_at > REFRESH_GRACE
+                or reused.refresh_token_hash != sha256(new_refresh)):
             # A spent token presented again: someone may hold a copy. End that whole session.
             reused.revoked_at, reused.revoked_reason = now(), "REFRESH_REUSED"
             await session.commit()
@@ -120,12 +123,10 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     user = await session.get(UserAccount, row.user_id)
     if row.revoked_at or row.expires_at <= now() or user is None or user.status != "ACTIVE":
         raise unauthorized(_ENDED, "SESSION_REVOKED")
-    new_refresh = new_token("rt_")
-    if row.refresh_token_hash == digest:
-        row.previous_refresh_hash = digest
-        row.last_refreshed_at = now()  # a grace re-presentation does not extend its own window
-    session.add(UserSpentToken(token_hash=row.refresh_token_hash, session_id=row.id))  # the one being replaced
-    row.refresh_token_hash = sha256(new_refresh)
+    if row.refresh_token_hash == digest:  # otherwise already replaced, moments ago: the same answer again
+        session.add(UserSpentToken(token_hash=digest, session_id=row.id))
+        row.previous_refresh_hash, row.refresh_token_hash = digest, sha256(new_refresh)
+        row.last_refreshed_at = now()
     data = await token_response(session, user, row, new_refresh)
     await session.commit()
     return ok(data)
