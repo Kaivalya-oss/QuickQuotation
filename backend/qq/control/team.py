@@ -7,7 +7,7 @@ from datetime import timedelta
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qq.control.entitlements import resolve
+from qq.control.entitlements import resolve, trial_end
 from qq.control.models import Tenant, TenantDatabase, TenantMembership
 from qq.errors import forbidden
 from qq.security import new_token, now, sha256
@@ -81,10 +81,11 @@ async def invite(session: AsyncSession, tenant: Tenant, email: str, role: str,
 
 
 async def ensure_writable(session: AsyncSession, tenant: Tenant) -> None:
-    """Read-only showrooms (subscription ended) can't add or restore access or change records. Removing access
+    """Read-only showrooms (trial or subscription ended) can't add or restore access or change records. Removing access
     (deactivating someone) stays possible."""
-    if (await resolve(session, tenant)).standing == "READ_ONLY":
-        raise forbidden("This showroom is read-only because its subscription has ended.", "SHOWROOM_READ_ONLY")
+    plan = await resolve(session, tenant)
+    if plan.standing == "READ_ONLY":
+        raise plan.read_only_error()
 
 
 async def refresh_activation(session: AsyncSession, tenant: Tenant) -> None:
@@ -102,7 +103,9 @@ async def refresh_activation(session: AsyncSession, tenant: Tenant) -> None:
         tenant.status = "AWAITING_OWNER"
         return
     tenant.status = "ACTIVE"
-    tenant.activated_at = tenant.activated_at or now()
+    if tenant.activated_at is None:
+        tenant.activated_at = now()
+        tenant.trial_ends_at = trial_end(tenant.activated_at)
 
 
 def slugify(name: str) -> str:

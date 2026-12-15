@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { isManager, useAuth, type Role } from "../auth/AuthContext";
 import { roleLabel } from "./format";
@@ -25,6 +25,29 @@ const NAV: NavItem[] = [
   { to: "/team", label: "Team", roles: ["OWNER", "HEAD_OF_SALES"] },
   { to: "/settings", label: "Settings", roles: ["OWNER", "HEAD_OF_SALES"] },
 ];
+
+interface Trial {
+  billing: { trial_ends_at: string | null; trial_days_left: number | null; read_only: boolean } | null;
+}
+
+/** Owners see how long the free trial has left, and that it has ended. */
+function TrialNotice() {
+  const s = useQuery({ queryKey: ["subscription"], queryFn: () => api<Trial>("/api/v1/showroom/subscription"),
+    refetchInterval: 15 * 60_000 });
+  const b = s.data?.billing;
+  if (!b?.trial_ends_at) return null;
+  const left = b.trial_days_left ?? 0;
+  return (
+    <div className={`card notice${b.read_only || left <= 3 ? " warn" : " success"}`} role="status">
+      <span>
+        {b.read_only
+          ? "Your free trial has ended. You can still view and export everything; your first payment restores full access."
+          : `Free trial: ${left === 0 ? "ends today" : `${left} day${left === 1 ? "" : "s"} left`}.`}
+      </span>
+      {" "}<Link to="/settings?tab=subscription">See subscription</Link>
+    </div>
+  );
+}
 
 interface Inbox {
   items: unknown[];
@@ -82,7 +105,10 @@ export function Layout() {
             </p>
           </div>
         ) : (
-          <PageErrorBoundary resetKey={pathname}><Outlet /></PageErrorBoundary>
+          <>
+            {tenant.role === "OWNER" && <TrialNotice />}
+            <PageErrorBoundary resetKey={pathname}><Outlet /></PageErrorBoundary>
+          </>
         )}
       </main>
     </div>

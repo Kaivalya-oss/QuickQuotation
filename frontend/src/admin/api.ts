@@ -23,6 +23,8 @@ export interface ShowroomSummary {
   status: string;
   created_at: string;
   activated_at: string | null;
+  /** Only until the first payment. */
+  trial_ends_at: string | null;
   suspended_reason: string | null;
   provisioning: Provisioning | null;
   subscription: { plan_code: string; status: string } | null;
@@ -48,6 +50,8 @@ export interface BillingView {
   days_until_due: number | null;
   days_overdue: number | null;
   read_only_from: string | null;
+  trial_ends_at: string | null;
+  trial_days_left: number | null;
 }
 
 export interface LegalIdentity {

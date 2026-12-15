@@ -27,6 +27,12 @@ def _day(at: datetime | None) -> str:
 def texts(kind: str, tenant: Tenant, due: datetime | None, extra: dict) -> tuple[str, str]:
     name = tenant.name
     return {
+        "TRIAL_ENDING": (f"{name}: free trial ends on {_day(due)}",
+                         f"Your free QuickQuotation trial for {name} ends on {_day(due)}. To keep adding and changing "
+                         "records after that, contact QuickQuotation to start your subscription."),
+        "TRIAL_ENDED": (f"{name}: free trial ended",
+                        f"The free trial for {name} has ended, so it is read-only. You can still sign in, view and "
+                        "export your records; your first payment restores full access straight away."),
         "DUE_IN_7_DAYS": (f"{name}: subscription due on {_day(due)}",
                           f"Your QuickQuotation subscription for {name} is due on {_day(due)}."),
         "DUE_TOMORROW": (f"{name}: subscription due tomorrow",

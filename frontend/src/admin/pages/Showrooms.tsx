@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Page } from "../../api/client";
 import { day, titleCase } from "../../components/format";
-import { Empty, ErrorText, Modal, PageHeader, Pager, Status } from "../../components/ui";
+import { Empty, ErrorText, Modal, PageHeader, Pager, Status, SubscriptionStatus } from "../../components/ui";
 import { A, api, type Plan, type ShowroomSummary } from "../api";
 
 const STATUSES = ["PROVISIONING", "AWAITING_OWNER", "ACTIVE", "SUSPENDED", "CLOSED"];
@@ -78,7 +78,7 @@ export function Showrooms() {
                   </td>
                   <td><Status value={s.status} /></td>
                   <td>{s.subscription?.plan_code ?? "—"}</td>
-                  <td>{s.subscription ? <Status value={s.subscription.status} /> : <span className="muted">None</span>}</td>
+                  <td><SubscriptionStatus status={s.subscription?.status ?? null} trialEndsAt={s.trial_ends_at} /></td>
                   <td className="small">{day(s.created_at)}</td>
                 </tr>
               ))}

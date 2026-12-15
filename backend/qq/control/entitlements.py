@@ -9,13 +9,15 @@ Code checks keys, never plan names. A plan can make a feature available to the s
 still decides who may use it.
 """
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import Enum
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control.models import PlanEntitlement, Subscription, Tenant
-from qq.errors import forbidden
+from qq.errors import AppError, forbidden
+from qq.security import now
 
 
 class Kind(str, Enum):
@@ -67,13 +69,27 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
 # Subscription states in which the plan's grants apply. Otherwise the showroom gets CORE features and base limits.
 GOOD_STANDING = ("ACTIVE", "PAST_DUE", "GRACE")
 
+# Free trial (approved 2026-12-15): a new showroom gets the Basic plan, whichever plan it is down for, for 14 days
+# from opening. If nothing has been paid by then it is read-only until the first payment.
+TRIAL_DAYS = 14
+TRIAL_PLAN = "BASIC"
+
+
+def trial_end(opened_at: datetime) -> datetime:
+    return opened_at + timedelta(days=TRIAL_DAYS)
+
+
+def never_paid(sub: Subscription | None) -> bool:
+    return sub is None or sub.status == "PENDING"
+
 
 @dataclass
 class Entitlements:
     plan_code: str | None
-    standing: str  # ACTIVE, GRACE, READ_ONLY, SUSPENDED, NONE
+    standing: str  # TRIAL, ACTIVE, GRACE, READ_ONLY, SUSPENDED, NONE (not open yet)
     features: dict[str, bool] = field(default_factory=dict)
     limits: dict[str, int] = field(default_factory=dict)
+    trial_ends_at: datetime | None = None  # only while the trial is what counts (nothing paid yet)
 
     def allows(self, key: str) -> bool:
         return self.features.get(key, False)
@@ -83,14 +99,20 @@ class Entitlements:
 
     def as_dict(self) -> dict:
         return {"plan_code": self.plan_code, "standing": self.standing, "features": self.features,
-                "limits": self.limits}
+                "limits": self.limits, "trial_ends_at": self.trial_ends_at}
+
+    def read_only_error(self, hint: str = "") -> AppError:
+        ended = "free trial" if self.trial_ends_at else "subscription"
+        return forbidden(f"This showroom is read-only because its {ended} has ended.{hint}", "SHOWROOM_READ_ONLY")
 
 
-def standing_of(tenant: Tenant, sub: Subscription | None) -> str:
+def standing_of(tenant: Tenant, sub: Subscription | None, at: datetime | None = None) -> str:
     if tenant.status in ("SUSPENDED", "CLOSED"):
         return "SUSPENDED"
-    if sub is None or sub.status == "PENDING":
-        return "NONE"
+    if never_paid(sub):
+        if tenant.trial_ends_at is None:
+            return "NONE"
+        return "TRIAL" if (at or now()) < tenant.trial_ends_at else "READ_ONLY"
     if sub.status == "CANCELLED":
         return "READ_ONLY"
     return "GRACE" if sub.status in ("PAST_DUE", "GRACE") else "ACTIVE"
@@ -98,8 +120,9 @@ def standing_of(tenant: Tenant, sub: Subscription | None) -> str:
 
 def compute(tenant: Tenant, sub: Subscription | None, grants: dict[str, object]) -> Entitlements:
     standing = standing_of(tenant, sub)
-    plan_applies = sub is not None and sub.status in GOOD_STANDING and standing != "SUSPENDED"
-    result = Entitlements(plan_code=sub.plan_code if sub else None, standing=standing)
+    plan_applies = standing in ("TRIAL", "ACTIVE", "GRACE")
+    result = Entitlements(plan_code=sub.plan_code if sub else None, standing=standing,
+                          trial_ends_at=tenant.trial_ends_at if never_paid(sub) else None)
     for key, feature in CATALOGUE.items():
         granted = grants.get(key) if plan_applies else None
         if feature.kind == Kind.LIMIT:
@@ -114,18 +137,14 @@ def compute(tenant: Tenant, sub: Subscription | None, grants: dict[str, object])
 
 async def resolve(session: AsyncSession, tenant: Tenant) -> Entitlements:
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant.id))).scalar_one_or_none()
-    grants = {}
-    if sub is not None:
-        rows = await session.execute(select(PlanEntitlement.feature_key, PlanEntitlement.value)
-                                     .where(PlanEntitlement.plan_code == sub.plan_code))
-        grants = dict(rows.tuples().all())
-    return compute(tenant, sub, grants)
+    plan_code = TRIAL_PLAN if never_paid(sub) else sub.plan_code
+    rows = await session.execute(select(PlanEntitlement.feature_key, PlanEntitlement.value)
+                                 .where(PlanEntitlement.plan_code == plan_code))
+    return compute(tenant, sub, dict(rows.tuples().all()))
 
 
 def validate_grants(features: dict[str, object]) -> dict[str, object]:
     """Checks a plan's grants against the catalogue. Unknown keys and wrong types are refused."""
-    from qq.errors import AppError
-
     errors, clean = [], {}
     for key, value in features.items():
         feature = CATALOGUE.get(key)

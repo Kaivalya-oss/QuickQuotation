@@ -14,6 +14,7 @@ from qq.control.audit import audit
 from qq.control.billing import billing_view, payment_dict, record_payment
 from qq.control.billing_notices import queue_notice
 from qq.control.db import control_session
+from qq.control.entitlements import standing_of
 from qq.control.models import Plan, Subscription, SubscriptionEvent, SubscriptionPayment, Tenant
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
@@ -55,6 +56,7 @@ async def add_payment(tenant_id: uuid.UUID, body: PaymentIn, ctx: AdminContext =
         raise AppError("VALIDATION_ERROR", "paid_at must include a timezone offset.", 422)
     if paid_at > now():
         raise AppError("VALIDATION_ERROR", "A payment can't be dated in the future.", 422)
+    was_read_only = standing_of(tenant, sub) == "READ_ONLY"
     payment, previous = record_payment(session, tenant, sub, plan, amount=body.amount, months=body.months,
                                        method=body.method, reference=body.reference, paid_at=paid_at,
                                        override_reason=body.price_override_reason, admin_id=ctx.admin_id)
@@ -65,20 +67,21 @@ async def add_payment(tenant_id: uuid.UUID, body: PaymentIn, ctx: AdminContext =
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, tenant_id=tenant.id, action="PAYMENT_RECORDED",
           target_type="subscription_payment", target_id=payment.id,
           summary=f"{payment.amount} for {payment.months} month(s), {previous} -> ACTIVE", ip=ctx.ip)
-    if previous in ("PAST_DUE", "GRACE", "CANCELLED"):
+    if was_read_only or previous in ("PAST_DUE", "GRACE", "CANCELLED"):
         await queue_notice(session, tenant, "REACTIVATED", sub.current_period_end)
     await session.commit()
-    return ok({"payment": payment_dict(payment), "subscription": billing_view(sub, now())})
+    return ok({"payment": payment_dict(payment), "subscription": billing_view(sub, now(), tenant)})
 
 
 @router.get("/showrooms/{tenant_id}/payments")
 async def payments(tenant_id: uuid.UUID, session: AsyncSession = Depends(control_session)):
-    if await session.get(Tenant, tenant_id) is None:
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None:
         raise not_found("Showroom")
     rows = (await session.execute(select(SubscriptionPayment).where(SubscriptionPayment.tenant_id == tenant_id)
                                   .order_by(SubscriptionPayment.paid_at.desc()))).scalars().all()
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant_id))).scalar_one_or_none()
-    return ok({"subscription": billing_view(sub, now()), "payments": [payment_dict(p) for p in rows]})
+    return ok({"subscription": billing_view(sub, now(), tenant), "payments": [payment_dict(p) for p in rows]})
 
 
 @router.post("/showrooms/{tenant_id}/subscription/cancel")
@@ -95,7 +98,7 @@ async def cancel_at_period_end(tenant_id: uuid.UUID, body: CancelIn, ctx: AdminC
           action="SUBSCRIPTION_CANCELLATION_SCHEDULED", target_type="subscription", target_id=tenant.id,
           summary=body.reason, ip=ctx.ip)
     await session.commit()
-    return ok(billing_view(sub, now()))
+    return ok(billing_view(sub, now(), tenant))
 
 
 @router.post("/showrooms/{tenant_id}/subscription/resume")
@@ -109,4 +112,4 @@ async def resume(tenant_id: uuid.UUID, ctx: AdminContext = Depends(current_admin
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, tenant_id=tenant.id, action="SUBSCRIPTION_RESUMED",
           target_type="subscription", target_id=tenant.id, ip=ctx.ip)
     await session.commit()
-    return ok(billing_view(sub, now()))
+    return ok(billing_view(sub, now(), tenant))

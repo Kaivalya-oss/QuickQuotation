@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from qq.control.db import control_session
 from qq.control.entitlements import Entitlements, require, resolve
 from qq.control.models import Tenant
-from qq.errors import forbidden
 from qq.showroom.context import ALL_ROLES, MANAGERS, OWNER, Caller, require_roles
 from qq.showroom.tenant_db import showroom_db
 from qq.showroom_db.models import ActivityLog, StaffProfile
@@ -85,15 +84,14 @@ class Ctx:
 
 
 def business(*roles: str, write: bool = False, feature: str | None = None):
-    """Role first, then plan. Writes are refused while the showroom is read-only (cancelled subscription)."""
+    """Role first, then plan. Writes are refused while the showroom is read-only (trial or subscription ended)."""
     async def dependency(caller: Caller = Depends(require_roles(*roles, open_only=True)),
                          db: AsyncSession = Depends(showroom_db),
                          control: AsyncSession = Depends(control_session)) -> Ctx:
         tenant = await control.get(Tenant, caller.tenant_id)
         plan = await resolve(control, tenant)
         if write and plan.standing == "READ_ONLY":
-            raise forbidden("This showroom is read-only because its subscription has ended. You can still view "
-                            "and export records.", "SHOWROOM_READ_ONLY")
+            raise plan.read_only_error(" You can still view and export records.")
         ctx = Ctx(caller=caller, db=db, plan=plan, tenant_name=tenant.name, control=control)
         if feature:
             ctx.needs(feature)

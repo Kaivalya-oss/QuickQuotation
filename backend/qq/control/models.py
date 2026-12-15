@@ -132,6 +132,8 @@ class Tenant(ControlBase):
     status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="PROVISIONING")
     suspended_reason: Mapped[str | None] = mapped_column(Text)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set once, when the showroom first opens; counts only until its first payment (entitlements.standing_of).
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 

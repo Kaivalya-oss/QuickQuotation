@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { day, rupees, titleCase, when } from "../../components/format";
-import { Empty, ErrorText, Modal, PageHeader, Status, fromInputDateTime, toInputDateTime } from "../../components/ui";
+import { Empty, ErrorText, Modal, PageHeader, Status, SubscriptionStatus, fromInputDateTime, toInputDateTime } from "../../components/ui";
 import { A, LEGAL_FIELDS, api, type BillingView, type LegalIdentity, type ShowroomSummary } from "../api";
 import { setupNote, usePlans } from "./Showrooms";
 
@@ -297,7 +297,16 @@ function SubscriptionTab({ s }: { s: Overview }) {
           <dt>Plan</dt><dd>{plan ? `${plan.name} (${plan.code}), ${rupees(plan.price)} a month` : currentPlan ?? "None assigned"}</dd>
           {sub && (
             <>
-              <dt>Status</dt><dd><Status value={sub.status} />{sub.read_only && <span className="muted small"> · showroom is read-only</span>}</dd>
+              <dt>Status</dt><dd><SubscriptionStatus status={sub.status} trialEndsAt={sub.trial_ends_at} />{sub.read_only && <span className="muted small"> · showroom is read-only</span>}</dd>
+              {sub.trial_ends_at && (
+                <>
+                  <dt>{sub.read_only ? "Trial ended" : "Trial ends"}</dt>
+                  <dd>
+                    {when(sub.trial_ends_at)}
+                    {sub.trial_days_left !== null && <span className="muted small"> · {sub.trial_days_left} day{sub.trial_days_left === 1 ? "" : "s"} left</span>}
+                  </dd>
+                </>
+              )}
               <dt>Paid until</dt>
               <dd>
                 {sub.due_date ? day(sub.due_date) : "No payment yet"}

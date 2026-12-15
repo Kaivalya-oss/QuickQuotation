@@ -1,4 +1,5 @@
-"""Subscription lifecycle job: moves subscriptions through overdue, grace and read-only, and sends billing notices.
+"""Subscription lifecycle job: moves subscriptions through overdue, grace and read-only, and sends billing and
+trial notices.
 
     python -m qq.jobs.subscriptions            # loop: queued notices every minute, the lifecycle every 15
     python -m qq.jobs.subscriptions --once     # one pass
@@ -10,16 +11,17 @@ import argparse
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from qq.control.billing import advance, as_of, ist_date, read_only_from
 from qq.control.billing_notices import deliver_queued, notify_owners
 from qq.control.db import control_sessionmaker
-from qq.control.models import Subscription, Tenant
+from qq.control.models import Subscription, SubscriptionNotice, Tenant
 
 log = logging.getLogger("qq.jobs.subscriptions")
+TRIAL_WARNING = timedelta(days=3)
 NOTICE_FOR = {"PAST_DUE": "PAST_DUE", "GRACE": "GRACE", "CANCELLED": "READ_ONLY"}
 
 
@@ -63,7 +65,34 @@ async def run_once(at: datetime | None = None) -> PassResult:
                 await session.rollback()
                 result.failed += 1
                 log.exception("Subscription pass failed for showroom %s", tenant_id)
+    await trial_notices(at, result)
     return result
+
+
+async def trial_notices(at: datetime, result: PassResult) -> None:
+    """Tells Owners 3 days before the free trial ends, and once it has. Only notices: the trial ends by its date
+    (entitlements.standing_of), whether or not this job runs."""
+    told = select(SubscriptionNotice.id).where(SubscriptionNotice.tenant_id == Tenant.id,
+                                               SubscriptionNotice.kind == "TRIAL_ENDED").exists()
+    due = (select(Tenant.id).outerjoin(Subscription, Subscription.tenant_id == Tenant.id)
+           .where(Tenant.status == "ACTIVE", Tenant.trial_ends_at <= at + TRIAL_WARNING, ~told,
+                  or_(Subscription.id.is_(None), Subscription.status == "PENDING")))
+    async with control_sessionmaker()() as session:
+        tenant_ids = (await session.execute(due)).scalars().all()
+    for tenant_id in tenant_ids:
+        async with control_sessionmaker()() as session:
+            try:
+                # Again, in case it has paid since the list was made.
+                if (await session.execute(due.where(Tenant.id == tenant_id))).first() is None:
+                    continue
+                tenant = await session.get(Tenant, tenant_id)
+                kind = "TRIAL_ENDED" if at >= tenant.trial_ends_at else "TRIAL_ENDING"
+                result.notices += await notify_owners(session, tenant, kind, tenant.trial_ends_at)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                result.failed += 1
+                log.exception("Trial notice failed for showroom %s", tenant_id)
 
 
 async def send_queued() -> int:

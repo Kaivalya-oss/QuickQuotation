@@ -205,18 +205,22 @@ async def subscription(caller: Caller = Depends(require_roles(OWNER)), session: 
 
     row = (await session.execute(select(Subscription, Plan).join(Plan, Plan.code == Subscription.plan_code)
                                  .where(Subscription.tenant_id == caller.tenant_id))).first()
-    if row is None:
-        return ok(None)
-    sub, plan = row
     from qq.control.billing import billing_view, payment_dict
     from qq.control.models import SubscriptionPayment
+
+    tenant = await session.get(Tenant, caller.tenant_id)
+    if row is None:  # no plan chosen yet; there may still be a free trial
+        return ok({"plan_code": None, "plan_name": None, "price": None, "currency": None, "status": None,
+                   "current_period_end": None, "grace_until": None, "billing": billing_view(None, now(), tenant),
+                   "payments": []})
+    sub, plan = row
 
     payments = (await session.execute(select(SubscriptionPayment).where(
         SubscriptionPayment.tenant_id == caller.tenant_id).order_by(SubscriptionPayment.paid_at.desc())
         .limit(12))).scalars().all()
     return ok({"plan_code": plan.code, "plan_name": plan.name, "price": f"{plan.price:.2f}", "currency": plan.currency,
                "status": sub.status, "current_period_end": sub.current_period_end, "grace_until": sub.grace_until,
-               "billing": billing_view(sub, now()), "payments": [payment_dict(p) for p in payments]})
+               "billing": billing_view(sub, now(), tenant), "payments": [payment_dict(p) for p in payments]})
 
 
 @router.get("/tenants/current/setup-status")

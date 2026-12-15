@@ -1,5 +1,6 @@
 """Subscription lifecycle and payments (decisions approved 2026-11-30).
 
+    PENDING (free trial for 14 days from opening, then read-only; see entitlements.standing_of)
     PENDING --payment--> ACTIVE --period ends unpaid--> PAST_DUE --3 days--> GRACE --7 days--> CANCELLED
     any state --payment--> ACTIVE (immediately; the new paid month starts on the payment date)
     ACTIVE with cancel_at_period_end --period ends--> CANCELLED (no overdue or grace stages)
@@ -15,6 +16,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control.audit import audit
+from qq.control.entitlements import never_paid
 from qq.control.models import Plan, Subscription, SubscriptionEvent, SubscriptionPayment, Tenant
 from qq.errors import AppError
 from qq.security import now
@@ -106,15 +108,22 @@ def record_payment(session: AsyncSession, tenant: Tenant, sub: Subscription, pla
     return payment, previous
 
 
-def billing_view(sub: Subscription | None, at: datetime) -> dict | None:
+def billing_view(sub: Subscription | None, at: datetime, tenant: Tenant | None = None) -> dict | None:
     """What the Owner and the Platform Admin see about where the subscription stands."""
-    if sub is None:
+    trial_ends = tenant.trial_ends_at if tenant is not None and never_paid(sub) else None
+    if sub is None and trial_ends is None:
         return None
+    if trial_ends is not None:
+        return {"status": "PENDING", "current_period_start": None, "due_date": None, "cancel_at_period_end": False,
+                "grace_until": None, "cancelled_at": None, "read_only": at >= trial_ends, "days_until_due": None,
+                "days_overdue": None, "read_only_from": None, "trial_ends_at": trial_ends,
+                "trial_days_left": max(0, (ist_date(trial_ends) - ist_date(at)).days) if at < trial_ends else None}
     due = sub.current_period_end
     view = {"status": sub.status, "current_period_start": sub.current_period_start, "due_date": due,
             "cancel_at_period_end": sub.cancel_at_period_end, "grace_until": sub.grace_until,
             "cancelled_at": sub.cancelled_at, "read_only": sub.status == "CANCELLED",
-            "days_until_due": None, "days_overdue": None, "read_only_from": None}
+            "days_until_due": None, "days_overdue": None, "read_only_from": None,
+            "trial_ends_at": None, "trial_days_left": None}
     if due is not None:
         days = (ist_date(due) - ist_date(at)).days
         if days >= 0 and sub.status == "ACTIVE":

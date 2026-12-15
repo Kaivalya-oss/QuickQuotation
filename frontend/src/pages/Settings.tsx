@@ -1,14 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { day, rupees, titleCase, when } from "../components/format";
-import { Empty, ErrorText, PageHeader, Status, openPdf } from "../components/ui";
+import { Empty, ErrorText, PageHeader, Status, SubscriptionStatus, openPdf } from "../components/ui";
 
 export function Settings() {
   const owner = useAuth().session?.active_tenant?.role === "OWNER";
   const tabs = ["branding", "messaging", ...(owner ? ["legal", "subscription"] : [])] as const;
-  const [tab, setTab] = useState<string>("branding");
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("tab") ?? "";
+  const tab = (tabs as readonly string[]).includes(asked) ? asked : "branding";
+  const setTab = (t: string) => setParams({ tab: t }, { replace: true });
   return (
     <div className="stack">
       <PageHeader title="Settings" />
@@ -220,27 +224,30 @@ function Legal() {
 }
 
 interface Billing { status: string; due_date: string | null; days_until_due: number | null; days_overdue: number | null;
-  read_only_from: string | null; read_only: boolean; cancel_at_period_end: boolean }
-interface Sub { plan_name: string; price: string; status: string; billing: Billing | null;
+  read_only_from: string | null; read_only: boolean; cancel_at_period_end: boolean;
+  trial_ends_at: string | null; trial_days_left: number | null }
+interface Sub { plan_name: string | null; price: string | null; status: string | null; billing: Billing | null;
   payments: { id: string; amount: string; months: number; method: string; reference: string; paid_at: string; period_end: string }[] }
 
 function Subscription() {
-  const s = useQuery({ queryKey: ["subscription"], queryFn: () => api<Sub | null>("/api/v1/showroom/subscription") });
+  const s = useQuery({ queryKey: ["subscription"], queryFn: () => api<Sub>("/api/v1/showroom/subscription") });
   if (s.error) return <ErrorText error={s.error instanceof ApiError ? s.error : null} />;
-  if (!s.data) return s.isLoading ? <p className="muted">Loading…</p> : <Empty>No plan has been assigned yet.</Empty>;
+  if (!s.data) return <p className="muted">Loading…</p>;
   const b = s.data.billing;
   return (
     <div className="stack">
       <section className="card">
-        <h2>{s.data.plan_name} plan · {rupees(s.data.price)} / month</h2>
+        <h2>{s.data.plan_name && s.data.price ? `${s.data.plan_name} plan · ${rupees(s.data.price)} / month` : "No plan chosen yet"}</h2>
         <dl className="facts">
-          <dt>Status</dt><dd><Status value={s.data.status} /></dd>
+          <dt>Status</dt><dd><SubscriptionStatus status={s.data.status} trialEndsAt={b?.trial_ends_at ?? null} /></dd>
+          {b?.trial_ends_at && <><dt>{b.read_only ? "Trial ended" : "Trial ends"}</dt><dd>{when(b.trial_ends_at)}</dd></>}
           {b?.due_date && <><dt>Paid until</dt><dd>{day(b.due_date)}</dd></>}
           {b?.days_until_due !== null && b?.days_until_due !== undefined && <><dt>Due in</dt><dd>{b.days_until_due} day(s)</dd></>}
           {b?.days_overdue !== null && b?.days_overdue !== undefined && <><dt>Overdue by</dt><dd className="warn-text">{b.days_overdue} day(s)</dd></>}
           {b?.read_only_from && <><dt>Read-only from</dt><dd className="warn-text">{day(b.read_only_from)}</dd></>}
           {b?.cancel_at_period_end && <><dt>Ending</dt><dd>At the end of the paid period</dd></>}
         </dl>
+        {b?.trial_ends_at && !b.read_only && <p className="muted">The free trial includes everything in the Basic plan. After it, the showroom is read-only until the first payment.</p>}
         {b?.read_only && <p className="warn-text">The showroom is read-only. You can still view and export everything; paying restores full access straight away.</p>}
         <p className="muted small">Payments are recorded by QuickQuotation. Contact support to renew or change plans.</p>
       </section>

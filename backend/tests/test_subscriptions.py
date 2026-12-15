@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from qq import mail
 from qq.control.billing import IST, add_months, ist_date
+from qq.control.db import control_sessionmaker
 from qq.jobs.subscriptions import run_once
 from tests.conftest import H
 from tests.test_leads import team
@@ -198,3 +199,86 @@ async def test_read_only_blocks_adding_access_but_not_removing_it(admin, showroo
     r = await showroom.post(f"{TEAM}/tenants/current/members/{s.sp2['mid']}/reactivate", headers=o)
     assert r.status_code == 403 and r.json()["error"]["code"] == "SHOWROOM_READ_ONLY"
     assert (await showroom.get(f"{TEAM}/tenants/current/members", headers=o)).status_code == 200
+
+
+# ---------- the free trial ----------
+
+async def set_trial_end(s, at: datetime) -> None:
+    import uuid
+
+    from qq.control.models import Tenant
+
+    async with control_sessionmaker()() as db:
+        (await db.get(Tenant, uuid.UUID(s.tenant["id"]))).trial_ends_at = at
+        await db.commit()
+
+
+async def standing(showroom, s) -> str:
+    return (await showroom.get("/api/v1/showroom/entitlements", headers=H(s.owner))).json()["data"]["standing"]
+
+
+async def test_trial_runs_14_days_then_read_only_until_the_first_payment(admin, showroom):
+    s = await billed_showroom(admin, showroom)
+    view = (await showroom.get(SUB, headers=H(s.owner))).json()["data"]["billing"]
+    ends = datetime.fromisoformat(view["trial_ends_at"])
+    assert timedelta(days=13, hours=23) < ends - datetime.now(timezone.utc) <= timedelta(days=14)
+    assert view["trial_days_left"] == 14 and view["read_only"] is False
+    assert await standing(showroom, s) == "TRIAL" and await can_write(showroom, s) == 201
+
+    # It ends by its date alone; no job has run.
+    await set_trial_end(s, datetime.now(timezone.utc) - timedelta(minutes=1))
+    assert await standing(showroom, s) == "READ_ONLY"
+    r = await showroom.post("/api/v1/customers", headers=H(s.owner), json={"name": "X", "phone": "9811110000"})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "SHOWROOM_READ_ONLY"
+    assert "free trial has ended" in r.json()["error"]["message"]
+    assert (await showroom.get("/api/v1/customers", headers=H(s.owner))).status_code == 200
+    assert (await showroom.get("/api/v1/reports/quotations/export", headers=H(s.owner))).status_code == 200
+    view = (await showroom.get(SUB, headers=H(s.owner))).json()["data"]["billing"]
+    assert view["read_only"] is True and view["trial_days_left"] is None
+    # Choosing or changing the plan doesn't restart the trial.
+    await admin.put(f"{A}/showrooms/{s.tenant['id']}/subscription", headers=H(s.tok), json={"plan_code": s.plan})
+    assert await can_write(showroom, s) == 403
+
+    assert (await pay(admin, s)).status_code == 201
+    assert await standing(showroom, s) == "ACTIVE" and await can_write(showroom, s) == 201
+    await run_once()
+    assert await owner_notices(showroom, s) == ["BILLING_REACTIVATED"]
+    assert (await showroom.get(SUB, headers=H(s.owner))).json()["data"]["billing"]["trial_ends_at"] is None
+
+
+async def test_trial_notices_once_each(admin, showroom):
+    s = await billed_showroom(admin, showroom)
+    ends = datetime.fromisoformat((await showroom.get(SUB, headers=H(s.owner))).json()["data"]["billing"]
+                                  ["trial_ends_at"])
+    await run_once(ends - timedelta(days=4))
+    assert await owner_notices(showroom, s) == []
+    await asyncio.gather(run_once(ends - timedelta(days=2)), run_once(ends - timedelta(days=2)))
+    assert await owner_notices(showroom, s) == ["BILLING_TRIAL_ENDING"]
+    await run_once(ends)
+    await run_once(ends + timedelta(days=1))
+    assert await owner_notices(showroom, s) == ["BILLING_TRIAL_ENDED", "BILLING_TRIAL_ENDING"]
+    assert (await showroom.get(N, headers=H(s.head["tok"]))).json()["data"]["items"] == []  # Owners only
+
+
+async def test_no_trial_notices_after_paying(admin, showroom):
+    s = await billed_showroom(admin, showroom)
+    await pay(admin, s)
+    await run_once(datetime.now(timezone.utc) + timedelta(days=12))
+    await run_once(datetime.now(timezone.utc) + timedelta(days=15))
+    assert await owner_notices(showroom, s) == []
+
+
+async def test_trial_gives_the_basic_plan_whatever_plan_is_chosen(admin, showroom):
+    s = await team(admin, showroom)  # no plan chosen at all
+    assert (await showroom.get(SUB, headers=H(s.owner))).json()["data"]["billing"]["trial_days_left"] == 14
+    from scripts.seed_plans import seed
+
+    await seed()
+    s.plan = await plan(admin, s.tok, {"pdf.advanced_branding": True, "team.max_staff": 50})
+    await admin.put(f"{A}/showrooms/{s.tenant['id']}/subscription", headers=H(s.tok), json={"plan_code": s.plan})
+    ent = (await showroom.get("/api/v1/showroom/entitlements", headers=H(s.owner))).json()["data"]
+    assert ent["features"]["comm.email"] is True and ent["limits"]["comm.email_monthly_messages"] > 0
+    assert ent["features"]["pdf.advanced_branding"] is False and ent["limits"]["team.max_staff"] == 5
+    await set_trial_end(s, datetime.now(timezone.utc) - timedelta(minutes=1))
+    ent = (await showroom.get("/api/v1/showroom/entitlements", headers=H(s.owner))).json()["data"]
+    assert ent["features"]["comm.email"] is False and ent["standing"] == "READ_ONLY"

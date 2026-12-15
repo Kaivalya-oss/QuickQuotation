@@ -28,13 +28,19 @@ const TONES: Record<string, string> = {
   SCHEDULED: "blue", COMPLETED: "green", MISSED: "red", RESCHEDULED: "grey",
   REQUESTED: "blue", CONFIRMED: "amber", ACTIVE: "green", INVITED: "amber", DEACTIVATED: "grey",
   PENDING: "amber", PROCESSING: "amber", RETRYABLE: "amber", UNKNOWN_OUTCOME: "red", DEAD_LETTER: "red",
-  PAST_DUE: "amber", GRACE: "amber",
+  PAST_DUE: "amber", GRACE: "amber", FREE_TRIAL: "blue", TRIAL_ENDED: "red",
   PROVISIONING: "amber", AWAITING_OWNER: "amber", SUSPENDED: "red", CLOSED: "grey", FAILED: "red", READY: "green",
   APPROVED: "green", WITHDRAWN: "grey",
 };
 
 export function Status({ value }: { value: string }) {
   return <span className={`status ${TONES[value] ?? "grey"}`}>{titleCase(value)}</span>;
+}
+
+/** A subscription's status. Before the first payment it's the free trial, if the showroom has opened. */
+export function SubscriptionStatus({ status, trialEndsAt }: { status: string | null; trialEndsAt: string | null }) {
+  if (trialEndsAt) return <Status value={new Date(trialEndsAt) > new Date() ? "FREE_TRIAL" : "TRIAL_ENDED"} />;
+  return status ? <Status value={status} /> : <span className="muted">None</span>;
 }
 
 export function Empty({ children }: { children: ReactNode }) {

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Page } from "../../api/client";
 import { day, titleCase } from "../../components/format";
-import { Empty, ErrorText, PageHeader, Pager, Status } from "../../components/ui";
+import { Empty, ErrorText, PageHeader, Pager, SubscriptionStatus } from "../../components/ui";
 import { A, api } from "../api";
 
 interface Row {
@@ -13,6 +13,7 @@ interface Row {
   status: string;
   current_period_end: string | null;
   grace_until: string | null;
+  trial_ends_at: string | null;
 }
 
 const STATUSES = ["ACTIVE", "PENDING", "PAST_DUE", "GRACE", "CANCELLED"];
@@ -39,21 +40,22 @@ export function Subscriptions() {
           </select>
         </div>
         <p className="muted small">
-          When a paid period ends unpaid the subscription is Past due, moves to Grace 3 days later, and is Cancelled
+          A new showroom gets a 14-day free trial of the Basic plan (Pending here), then is read-only until its first
+          payment. When a paid period ends unpaid the subscription is Past due, moves to Grace 3 days later, and is Cancelled
           (showroom read-only) 7 days after that. Recording a payment on the showroom's page makes it active again at
           once.
         </p>
         <ErrorText error={q.error} />
         {q.data && (q.data.items.length === 0 ? <Empty>No subscriptions{status ? " with this status" : ""}.</Empty> : (
           <table>
-            <thead><tr><th>Showroom</th><th>Plan</th><th>Status</th><th>Paid until</th><th>Grace until</th></tr></thead>
+            <thead><tr><th>Showroom</th><th>Plan</th><th>Status</th><th>Until</th><th>Grace until</th></tr></thead>
             <tbody>
               {q.data.items.map((r) => (
                 <tr key={r.tenant_id}>
                   <td><Link to={`/showrooms/${r.tenant_id}`}>{r.showroom}</Link></td>
                   <td>{r.plan_code}</td>
-                  <td><Status value={r.status} /></td>
-                  <td className="small">{day(r.current_period_end)}</td>
+                  <td><SubscriptionStatus status={r.status} trialEndsAt={r.trial_ends_at} /></td>
+                  <td className="small">{r.trial_ends_at ? `Trial: ${day(r.trial_ends_at)}` : day(r.current_period_end)}</td>
                   <td className="small">{r.grace_until ? day(r.grace_until) : "—"}</td>
                 </tr>
               ))}

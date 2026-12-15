@@ -15,7 +15,7 @@ from qq import mail
 from qq.admin.auth import AdminContext, current_admin
 from qq.control.audit import audit
 from qq.control.db import control_session
-from qq.control.entitlements import CATALOGUE, Kind, resolve, validate_grants
+from qq.control.entitlements import CATALOGUE, Kind, never_paid, resolve, validate_grants
 from qq.control.models import (Plan, PlanEntitlement, PlatformAuditLog, Subscription, SubscriptionEvent, Tenant,
                                TenantDatabase, TenantMembership, UserAccount)
 from qq.control.team import invite, lock_tenant, member_dict, refresh_activation, slugify, staff_usage
@@ -103,7 +103,8 @@ async def _summary(session: AsyncSession, t: Tenant) -> dict:
     db = await session.get(TenantDatabase, t.id)
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == t.id))).scalar_one_or_none()
     return {"id": str(t.id), "name": t.name, "slug": t.slug, "status": t.status, "created_at": t.created_at,
-            "activated_at": t.activated_at, "suspended_reason": t.suspended_reason,
+            "activated_at": t.activated_at, "trial_ends_at": t.trial_ends_at if never_paid(sub) else None,
+            "suspended_reason": t.suspended_reason,
             "provisioning": None if db is None else {"state": db.state, "attempts": db.provisioning_attempts,
                                                      "last_error_code": db.last_error_code,
                                                      "failed_at_state": db.failed_at_state},
@@ -338,13 +339,14 @@ async def put_entitlements(code: str, body: EntitlementsIn, ctx: AdminContext = 
 @router.get("/subscriptions")
 async def list_subscriptions(status: str | None = None, page: int = Query(1, ge=1),
                              page_size: int = Query(20, ge=1, le=100), session: AsyncSession = Depends(control_session)):
-    query = select(Subscription, Tenant.name).join(Tenant, Tenant.id == Subscription.tenant_id)
+    query = select(Subscription, Tenant.name, Tenant.trial_ends_at).join(Tenant, Tenant.id == Subscription.tenant_id)
     if status:
         query = query.where(Subscription.status == status)
     total = (await session.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     rows = (await session.execute(query.order_by(Tenant.name).offset((page - 1) * page_size).limit(page_size))).tuples()
     return ok(_page([{"tenant_id": str(s.tenant_id), "showroom": n, "plan_code": s.plan_code, "status": s.status,
-                      "current_period_end": s.current_period_end, "grace_until": s.grace_until} for s, n in rows],
+                      "current_period_end": s.current_period_end, "grace_until": s.grace_until,
+                      "trial_ends_at": t if never_paid(s) else None} for s, n, t in rows],
                     total, page, page_size))
 
 

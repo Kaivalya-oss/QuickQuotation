@@ -17,7 +17,7 @@ export function Notifications() {
   // Links from the server are app paths; only follow ones that stay inside this app.
   const open = (n: Notification) => {
     if (!n.read_at) read.mutate(n.id);
-    if (n.link && n.link.startsWith("/") && !n.link.startsWith("//")) navigate(n.link.replace("/settings/subscription", "/settings"));
+    if (n.link && n.link.startsWith("/") && !n.link.startsWith("//")) navigate(n.link.replace("/settings/subscription", "/settings?tab=subscription"));
   };
   return (
     <div className="stack">
