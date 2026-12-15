@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from qq.control import throttle
 from qq.control.audit import audit
 from qq.control.db import control_session
-from qq.control.models import AdminSession, PlatformAdmin
+from qq.control.models import AdminSession, AdminSpentToken, PlatformAdmin
 from qq.errors import AppError, not_found, ok, unauthorized
 from qq.secrets_store import decrypt_value, encrypt_value
 from qq.security import (ADMIN_AUDIENCE, REFRESH_GRACE, ADMIN_MFA_AUDIENCE, issue_jwt, new_recovery_codes, new_token,
@@ -52,8 +52,9 @@ def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-async def _admin(session: AsyncSession) -> PlatformAdmin | None:
-    return (await session.execute(select(PlatformAdmin))).scalar_one_or_none()
+async def _admin(session: AsyncSession, lock: bool = False) -> PlatformAdmin | None:
+    query = select(PlatformAdmin).with_for_update() if lock else select(PlatformAdmin)
+    return (await session.execute(query)).scalar_one_or_none()
 
 
 def _challenge(admin: PlatformAdmin, purpose: str) -> str:
@@ -61,8 +62,10 @@ def _challenge(admin: PlatformAdmin, purpose: str) -> str:
 
 
 async def _from_challenge(session: AsyncSession, token: str, purpose: str) -> PlatformAdmin:
+    """Locks the admin's row until commit, so two simultaneous requests can't both use the same code, and
+    simultaneous guesses are counted one at a time."""
     claims = read_jwt(token, ADMIN_MFA_AUDIENCE)
-    admin = await _admin(session)
+    admin = await _admin(session, lock=True)
     if claims.get("purpose") != purpose or not admin or str(admin.id) != claims["sub"] or admin.status != "ACTIVE":
         raise unauthorized()
     return admin
@@ -106,7 +109,7 @@ async def enroll_start(body: TokenIn, session: AsyncSession = Depends(control_se
     if admin.mfa_enabled:
         raise AppError("MFA_ALREADY_ENABLED", "Two-step verification is already set up.", 409)
     secret = new_totp_secret()
-    admin.mfa_secret_encrypted = encrypt_value(secret)
+    admin.mfa_secret_encrypted = encrypt_value(secret, "ADMIN_MFA_KEY")
     await session.commit()
     return ok({"otpauth_uri": totp_uri(secret, admin.email), "secret_display": secret})
 
@@ -116,9 +119,13 @@ async def enroll_confirm(body: EnrollConfirmIn, request: Request, session: Async
     admin = await _from_challenge(session, body.enroll_token, "enroll")
     if admin.mfa_enabled or not admin.mfa_secret_encrypted:
         raise AppError("MFA_NOT_STARTED", "Start setting up two-step verification first.", 409)
-    step = totp_match_step(decrypt_value(admin.mfa_secret_encrypted), body.code, None)
+    keys = [f"admin-mfa:{admin.id}"]
+    await throttle.ensure_not_locked(session, keys)
+    step = totp_match_step(decrypt_value(admin.mfa_secret_encrypted, "ADMIN_MFA_KEY"), body.code, None)
     if step is None:
+        await throttle.record_failure(session, keys)
         raise AppError("MFA_INVALID_CODE", "That code didn't match. Check your authenticator's time and retry.", 401)
+    await throttle.clear(session, keys)
     codes = new_recovery_codes()
     admin.mfa_enabled = True
     admin.mfa_last_used_step = step
@@ -136,7 +143,8 @@ async def mfa_verify(body: VerifyIn, request: Request, session: AsyncSession = D
     await throttle.ensure_not_locked(session, keys)
     used_recovery = False
     if body.code:
-        step = totp_match_step(decrypt_value(admin.mfa_secret_encrypted), body.code, admin.mfa_last_used_step)
+        step = totp_match_step(decrypt_value(admin.mfa_secret_encrypted, "ADMIN_MFA_KEY"), body.code,
+                               admin.mfa_last_used_step)
         if step is None:
             await throttle.record_failure(session, keys)
             raise AppError("MFA_INVALID_CODE", "That code didn't match.", 401)
@@ -169,11 +177,13 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     row = (await session.execute(select(AdminSession).where(AdminSession.refresh_token_hash == digest)
                                  .with_for_update())).scalar_one_or_none()
     if row is None:
-        reused = (await session.execute(select(AdminSession).where(AdminSession.previous_refresh_hash == digest)
-                                        .with_for_update())).scalar_one_or_none()
+        # Not the current token. Every spent one is remembered, so this finds its session however old it is.
+        session_id = (await session.execute(select(AdminSpentToken.session_id).where(
+            AdminSpentToken.token_hash == digest))).scalar_one_or_none()
+        reused = await session.get(AdminSession, session_id, with_for_update=True) if session_id else None
         if reused is None or reused.revoked_at is not None:
             raise unauthorized("Your session has ended. Please sign in again.", "SESSION_REVOKED")
-        if reused.last_refreshed_at is None or now() - reused.last_refreshed_at > REFRESH_GRACE:
+        if reused.previous_refresh_hash != digest or now() - reused.last_refreshed_at > REFRESH_GRACE:
             # A spent token presented again: someone may hold a copy. End that whole session.
             reused.revoked_at, reused.revoked_reason = now(), "REFRESH_REUSED"
             await session.commit()
@@ -188,6 +198,7 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     if row.refresh_token_hash == digest:
         row.previous_refresh_hash = digest
         row.last_refreshed_at = now()  # a grace re-presentation does not extend its own window
+    session.add(AdminSpentToken(token_hash=row.refresh_token_hash, session_id=row.id))  # the one being replaced
     row.refresh_token_hash = sha256(new_refresh)
     await session.commit()
     return ok(_tokens(admin, row, new_refresh))

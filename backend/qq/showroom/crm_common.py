@@ -40,9 +40,13 @@ def may_work_on(ctx: Ctx, lead: Lead) -> None:
         raise AppError("FORBIDDEN", "You can only change leads assigned to you.", 403)
 
 
-def check_version(current: int, if_match: str | None) -> None:
-    if if_match is not None and if_match.strip().removeprefix("W/").strip('"') != str(current):
-        raise AppError("PRECONDITION_FAILED", "Someone else changed this record. Reload it and try again.", 412,
+def check_version(current: int, if_match: str | None, what: str = "record") -> None:
+    """Every change must say which version it is based on (If-Match), so nobody overwrites a change unseen."""
+    if if_match is None or not if_match.strip():
+        raise AppError("PRECONDITION_REQUIRED", f"Reload this {what} and try again.", 428,
+                       {"header": "If-Match", "current_version": current})
+    if if_match.strip().removeprefix("W/").strip('"') != str(current):
+        raise AppError("PRECONDITION_FAILED", f"Someone else changed this {what}. Reload it and try again.", 412,
                        {"current_version": current})
 
 

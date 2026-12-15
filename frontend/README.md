@@ -10,6 +10,7 @@ React Router for pages, TanStack Query for server data, hand-written CSS with li
 
 ```
 # backend (from the repository root)
+python infra/dev_env.py    # adds any missing local secrets to backend/.env (never changes existing ones)
 docker compose -p qq -f docker-compose.dev.yml --env-file backend/.env --profile dev up -d
 ./qq.sh python -m scripts.dev_bootstrap      # once: plans, Platform Admin, "Demo Motors" with three users
 

@@ -131,7 +131,8 @@ async def test_concurrent_and_stale_follow_up_changes(admin, showroom):
         showroom.post(f"{F}/{f['id']}/cancel", headers=H(s.owner), json={}),
         showroom.post(f"{F}/{f['id']}/reschedule", headers=H(s.head["tok"]), json={"scheduled_at": at(9)}))
     codes = sorted(r.status_code for r in results)
-    assert codes.count(409) == 2 and codes[0] in (200, 201)
+    # One wins; the others are refused, as closed or as based on an old version.
+    assert codes[0] in (200, 201) and all(c in (409, 412) for c in codes[1:])
     g = await schedule(showroom, s.sp1["tok"], lead["id"])
     r = await showroom.post(f"{F}/{g['id']}/cancel", headers={**H(s.sp1["tok"]), "If-Match": '"7"'}, json={})
     assert r.status_code == 412

@@ -10,8 +10,8 @@ import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from qq.errors import AppError, unauthorized
-from qq.settings import get_settings
+from qq.errors import unauthorized
+from qq.settings import get_settings, required
 
 # Production parameters (docs/SECURITY.md). Tests set QQ_FAST_PASSWORD_HASHING=1 for speed only.
 if os.environ.get("QQ_FAST_PASSWORD_HASHING") == "1" and os.environ.get("APP_ENV") == "test":
@@ -19,11 +19,6 @@ if os.environ.get("QQ_FAST_PASSWORD_HASHING") == "1" and os.environ.get("APP_ENV
 else:
     _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
 _DUMMY_HASH = _hasher.hash("qq-timing-equaliser")
-
-MIN_PASSWORD_LENGTH = 12
-# A small local deny-list. A breached-password lookup service can be plugged into check_password_policy.
-_COMMON = {"password1234", "123456789012", "qwertyuiop12", "passwordpassword", "quickquotation", "welcome12345"}
-
 
 # A page reload can cut off a refresh after the server rotated the token but before the browser stored the new one,
 # so the reloaded page presents the token just replaced. Within this window that is accepted (and rotated again);
@@ -33,13 +28,6 @@ REFRESH_GRACE = timedelta(seconds=30)
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def check_password_policy(password: str) -> None:
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise AppError("WEAK_PASSWORD", f"Use at least {MIN_PASSWORD_LENGTH} characters.", 422)
-    if password.lower() in _COMMON or len(set(password)) < 4:
-        raise AppError("WEAK_PASSWORD", "That password is too easy to guess. Choose another.", 422)
 
 
 def hash_password(password: str) -> str:
@@ -72,7 +60,9 @@ ADMIN_MFA_AUDIENCE = "qq-admin-mfa"
 
 def _key(audience: str) -> str:
     s = get_settings()
-    return (s.showroom_jwt_key if audience == SHOWROOM_AUDIENCE else s.admin_jwt_key).get_secret_value()
+    if audience == SHOWROOM_AUDIENCE:
+        return required(s.showroom_jwt_key, "SHOWROOM_JWT_SIGNING_KEY")
+    return required(s.admin_jwt_key, "ADMIN_JWT_SIGNING_KEY")
 
 
 def issue_jwt(audience: str, claims: dict, ttl_seconds: int) -> str:

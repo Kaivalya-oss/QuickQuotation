@@ -1,11 +1,12 @@
 """Quotation building, the hash-chained audit trail, milestone snapshots and stored PDFs.
 
 Every change to a quotation commits in the same transaction as its audit event. Each event's hash covers the
-previous event's hash, so editing or removing any past event breaks the chain (verify_chain finds it).
+previous event's hash, so editing or removing any past event breaks the chain (history_intact finds it).
 Identifying customer details are kept outside the hashed data so they can be redacted on erasure.
 """
 import hashlib
 import json
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -22,6 +23,8 @@ from qq.showroom_db.catalogue import (Accessory, Brand, Customer, Offer, OfferVa
 from qq.showroom_db.quotations import (Quotation, QuotationAuditEvent, QuotationDocument, QuotationOption,
                                        QuotationOptionItem, QuotationStateSnapshot)
 from qq.storage import object_store, quotation_pdf_key
+
+log = logging.getLogger("qq.quotations")
 
 GENESIS = "0" * 64
 TRANSITIONS = {
@@ -231,10 +234,30 @@ async def record(ctx: Ctx, quote: Quotation, op: str, *, reason: str | None = No
     return event
 
 
-async def verify_chain(db, quotation_id) -> bool:
-    events = (await db.execute(select(QuotationAuditEvent).where(QuotationAuditEvent.quotation_id == quotation_id)
+async def history_intact(db, quote: Quotation) -> bool:
+    """Whether the quotation's history, snapshots and document records are all as they were written.
+
+    Finds an edited, removed or reordered event, missing newest events, an edited snapshot, and a document record
+    that doesn't match the event written when it was generated. It can't find a rewrite of everything at once by
+    someone with the database owner's password: that needs a copy of the latest hash kept elsewhere."""
+    if await _consistent(db, quote):
+        return True
+    # A change may have committed between the reads above. Look once more with the quotation locked.
+    await db.refresh(quote, with_for_update={"read": True})
+    return await _consistent(db, quote)
+
+
+async def require_intact(db, quote: Quotation) -> None:
+    if not await history_intact(db, quote):
+        log.error("Integrity check failed for quotation %s", quote.id)
+        raise AppError("AUDIT_INTEGRITY_COMPROMISED", "This quotation's stored history failed its integrity check, so "
+                                                      "it can't be used. Please contact support.", 500)
+
+
+async def _consistent(db, quote: Quotation) -> bool:
+    events = (await db.execute(select(QuotationAuditEvent).where(QuotationAuditEvent.quotation_id == quote.id)
                                .order_by(QuotationAuditEvent.sequence_number))).scalars().all()
-    prev = GENESIS
+    prev, documents = GENESIS, {}
     for expected_seq, e in enumerate(events, start=1):
         if e.sequence_number != expected_seq or e.previous_event_hash != prev:
             return False
@@ -242,7 +265,22 @@ async def verify_chain(db, quotation_id) -> bool:
                       e.commercial_data, e.customer_id) != e.event_hash:
             return False
         prev = e.event_hash
-    return True
+        if e.operation_type == "DOCUMENT_GENERATED":
+            documents[e.commercial_data["document"]["document_id"]] = e.commercial_data["document"]
+    if len(events) != quote.current_audit_sequence:
+        return False
+    snapshots = {}
+    for snap in (await db.execute(select(QuotationStateSnapshot).where(
+            QuotationStateSnapshot.quotation_id == quote.id))).scalars():
+        if hashlib.sha256(canonical(snap.commercial_snapshot).encode()).hexdigest() != snap.snapshot_hash:
+            return False
+        snapshots[str(snap.id)] = snap.snapshot_hash
+    stored = {str(d.id): d for d in (await db.execute(select(QuotationDocument).where(
+        QuotationDocument.quotation_id == quote.id))).scalars()}
+    return stored.keys() == documents.keys() and all(
+        stored[key].content_hash == recorded["pdf_content_hash"]
+        and snapshots.get(recorded["snapshot_id"]) == recorded["snapshot_hash"]
+        for key, recorded in documents.items())
 
 
 async def snapshot(ctx: Ctx, quote: Quotation, trigger: str, presentation: dict | None = None) -> QuotationStateSnapshot:

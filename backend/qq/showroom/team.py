@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq import mail
+from qq.control import throttle
 from qq.control.audit import audit
 from qq.control.db import control_session
 from qq.control.entitlements import resolve
@@ -18,7 +19,8 @@ from qq.control.models import Subscription, Tenant, TenantMembership, UserAccoun
 from qq.control.team import (STAFF_ROLES, ensure_room_for_staff, ensure_writable, invite, lock_tenant, member_dict,
                              refresh_activation, staff_usage)
 from qq.errors import AppError, conflict, forbidden, not_found, ok
-from qq.security import check_password_policy, hash_password, now, sha256, verify_password
+from qq.passwords import check_new_password
+from qq.security import hash_password, now, sha256, verify_password
 from qq.settings import get_settings
 from qq.showroom.auth import open_session
 from qq.showroom.context import ALL_ROLES, HEAD_OF_SALES, MANAGERS, OWNER, Caller, require_roles
@@ -253,15 +255,22 @@ async def accept(body: AcceptIn, request: Request, session: AsyncSession = Depen
     if tenant.status in ("SUSPENDED", "CLOSED"):
         raise invalid
     user = (await session.execute(select(UserAccount).where(UserAccount.email == m.email))).scalar_one_or_none()
+    # Guessing an existing account's password here counts towards the same limit as guessing at sign-in. The
+    # invitation's row is locked, so simultaneous guesses are counted one at a time.
+    keys = [f"acct:{m.email.lower()}", f"ip:{request.client.host if request.client else '-'}"]
     if user is None:
-        check_password_policy(body.password)
+        await check_new_password(body.password)
         user = UserAccount(email=m.email, full_name=body.full_name, password_hash=hash_password(body.password))
         session.add(user)
         await session.flush()
-    elif user.status != "ACTIVE" or not verify_password(user.password_hash, body.password):
+    else:
         # An existing account joins another showroom with its current password; the link can't reset it.
-        raise AppError("INVITATION_PASSWORD_MISMATCH",
-                       "You already have a QuickQuotation account. Enter its password to join.", 401)
+        await throttle.ensure_not_locked(session, keys)
+        if not verify_password(user.password_hash, body.password) or user.status != "ACTIVE":
+            await throttle.record_failure(session, keys)
+            raise AppError("INVITATION_PASSWORD_MISMATCH",
+                           "You already have a QuickQuotation account. Enter its password to join.", 401)
+        await throttle.clear(session, keys)
     if m.role in STAFF_ROLES:
         await ensure_room_for_staff(session, tenant, exclude=m.id)
     m.user_id, m.status, m.joined_at, m.invitation_token_hash = user.id, "ACTIVE", now(), None

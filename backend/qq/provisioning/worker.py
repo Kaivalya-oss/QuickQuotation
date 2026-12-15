@@ -24,8 +24,8 @@ from qq.control.audit import audit
 from qq.control.db import control_engine, control_sessionmaker
 from qq.control.models import Tenant, TenantDatabase
 from qq.control.team import lock_tenant, refresh_activation
-from qq.secrets_store import secret_store
-from qq.settings import get_settings
+from qq.secrets_store import owner_secret_store, secret_store
+from qq.settings import get_settings, required
 
 log = logging.getLogger("qq.provisioning")
 
@@ -59,7 +59,7 @@ def _dsn(user: str, password: str, database: str) -> dict:
 
 def _admin_dsn(database: str = "postgres") -> dict:
     s = get_settings()
-    return _dsn(s.provisioner_db_user, s.provisioner_db_password.get_secret_value(), database)
+    return _dsn(s.provisioner_db_user, required(s.provisioner_db_password, "PROVISIONER_DB_PASSWORD"), database)
 
 
 async def _connect(dsn: dict) -> asyncpg.Connection:
@@ -69,17 +69,16 @@ async def _connect(dsn: dict) -> asyncpg.Connection:
 # ---------- the steps ----------
 
 async def _store_secrets(row: TenantDatabase) -> None:
-    store = secret_store()
-    for ref in (row.owner_secret_ref, row.runtime_secret_ref):
+    for store, ref in ((owner_secret_store(), row.owner_secret_ref), (secret_store(), row.runtime_secret_ref)):
         if not store.exists(ref):
             store.put(ref, secrets.token_urlsafe(32))
 
 
 async def _create_roles(row: TenantDatabase) -> None:
-    store = secret_store()
     conn = await _connect(_admin_dsn())
     try:
-        for role, ref in ((row.owner_role_name, row.owner_secret_ref), (row.runtime_role_name, row.runtime_secret_ref)):
+        for role, store, ref in ((row.owner_role_name, owner_secret_store(), row.owner_secret_ref),
+                                 (row.runtime_role_name, secret_store(), row.runtime_secret_ref)):
             exists = await conn.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", role)
             # Same stored password whether creating or resuming: retries never rotate credentials.
             password = store.get(ref).replace("'", "''")
@@ -114,8 +113,7 @@ async def _create_database(row: TenantDatabase, tenant: Tenant) -> None:
 
 
 async def _set_privileges(row: TenantDatabase) -> None:
-    store = secret_store()
-    conn = await _connect(_dsn(row.owner_role_name, store.get(row.owner_secret_ref), row.database_name))
+    conn = await _connect(_dsn(row.owner_role_name, owner_secret_store().get(row.owner_secret_ref), row.database_name))
     try:
         owner, app = _ident(row.owner_role_name), _ident(row.runtime_role_name)
         for ext in ("citext", "pgcrypto"):
@@ -135,8 +133,7 @@ async def _set_privileges(row: TenantDatabase) -> None:
 async def _migrate(row: TenantDatabase) -> str:
     from qq.showroom_db.migrate import upgrade_showroom
 
-    store = secret_store()
-    return await upgrade_showroom(row.database_name, row.owner_role_name, store.get(row.owner_secret_ref),
+    return await upgrade_showroom(row.database_name, row.owner_role_name, owner_secret_store().get(row.owner_secret_ref),
                                   row.runtime_role_name)
 
 
@@ -241,7 +238,15 @@ async def run_forever(interval: float = 2.0) -> None:
 
 
 if __name__ == "__main__":
+    from qq.process import start_worker
+
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
-    asyncio.run(run_once() if parser.parse_args().once else run_forever())
+    once = parser.parse_args().once
+
+    async def main() -> None:
+        await start_worker("provisioning")
+        await (run_once() if once else run_forever())
+
+    asyncio.run(main())

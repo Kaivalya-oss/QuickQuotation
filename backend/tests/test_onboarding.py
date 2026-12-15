@@ -9,7 +9,7 @@ from qq import mail
 from qq.control.db import control_sessionmaker
 from qq.control.models import TenantDatabase
 from qq.provisioning import worker
-from qq.secrets_store import secret_store
+from qq.secrets_store import owner_secret_store, secret_store
 from tests.conftest import PASSWORD, H, admin_token, unique
 
 A, S = "/api/v1/admin", "/api/v1/showroom"
@@ -124,11 +124,12 @@ async def test_showroom_databases_are_isolated(admin, showroom):
     a, _ = await open_showroom(admin, showroom, token)
     b, _ = await open_showroom(admin, showroom, token)
     ra, rb = await db_row(a["id"]), await db_row(b["id"])
-    store = secret_store()
     s = worker.get_settings()
 
     async def connect(role, ref, database):
-        return await asyncpg.connect(host=s.db_host, port=s.db_port, user=role, password=store.get(ref),
+        return await asyncpg.connect(host=s.db_host, port=s.db_port, user=role,
+                                     password=(owner_secret_store() if ref.startswith("owner:") else
+                                               secret_store()).get(ref),
                                      database=database)
 
     # A's runtime role can't enter B's database, nor can B's owner role.
@@ -170,7 +171,7 @@ async def test_failed_provisioning_resumes_without_rotating_passwords(admin, sho
     row = await db_row(created["id"])
     assert row.state == "FAILED" and row.failed_at_state == "DATABASE_CREATED"
     assert row.last_error_code == "STEP_DATABASE_CREATED_FAILED"
-    passwords = (secret_store().get(row.runtime_secret_ref), secret_store().get(row.owner_secret_ref))
+    passwords = (secret_store().get(row.runtime_secret_ref), owner_secret_store().get(row.owner_secret_ref))
 
     assert await worker.run_once() == 0  # FAILED isn't retried on its own
     monkeypatch.setattr(worker, "_set_privileges", original)
@@ -178,7 +179,7 @@ async def test_failed_provisioning_resumes_without_rotating_passwords(admin, sho
     assert r.status_code == 200 and r.json()["data"]["provisioning"]["state"] == "DATABASE_CREATED"
     assert await worker.provision(tid) == "READY"
     row = await db_row(created["id"])
-    assert (secret_store().get(row.runtime_secret_ref), secret_store().get(row.owner_secret_ref)) == passwords
+    assert (secret_store().get(row.runtime_secret_ref), owner_secret_store().get(row.owner_secret_ref)) == passwords
     from qq.showroom_db.migrate import head_revision
 
     assert row.provisioning_attempts == 2 and row.schema_version == head_revision()

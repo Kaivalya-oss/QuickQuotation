@@ -199,7 +199,7 @@ function StatusDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => vo
   const [to, setTo] = useState<LeadStatus>(options[0]);
   const [reason, setReason] = useState("");
   const save = useMutation({
-    mutationFn: () => api(`/api/v1/leads/${lead.id}/status`, { method: "PUT",
+    mutationFn: () => api(`/api/v1/leads/${lead.id}/status`, { method: "PUT", headers: { "If-Match": `"${lead.version}"` },
       body: { to_status: to, from_status: lead.status, reason: reason || null } }),
     onSuccess: () => { onDone(); onClose(); },
   });
@@ -217,7 +217,8 @@ function StatusDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => vo
 function AssignDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => void; onDone: () => void }) {
   const [to, setTo] = useState(lead.assigned_to ?? "");
   const save = useMutation({
-    mutationFn: () => api(`/api/v1/leads/${lead.id}/assign`, { method: "PUT", body: { assigned_to: to || null } }),
+    mutationFn: () => api(`/api/v1/leads/${lead.id}/assign`, { method: "PUT",
+      headers: { "If-Match": `"${lead.version}"` }, body: { assigned_to: to || null } }),
     onSuccess: () => { onDone(); onClose(); },
   });
   return (

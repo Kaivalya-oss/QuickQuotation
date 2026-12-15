@@ -158,7 +158,8 @@ async def test_concurrent_and_stale_updates_are_refused(admin, showroom):
     results = await asyncio.gather(
         showroom.put(f"{url}/status", headers=H(s.owner), json={"to_status": "CONTACTED", "from_status": "NEW"}),
         showroom.put(f"{url}/status", headers=H(s.head["tok"]), json={"to_status": "LOST", "from_status": "NEW"}))
-    assert sorted(r.status_code for r in results) == [200, 409]
+    codes = sorted(r.status_code for r in results)
+    assert codes[0] == 200 and codes[1] in (409, 412)  # refused as closed, or as based on an old version
     # A stale version is refused with 412.
     r = await showroom.put(url, headers={**H(s.owner), "If-Match": '"1"'}, json={"notes": "late edit"})
     assert r.status_code == 412

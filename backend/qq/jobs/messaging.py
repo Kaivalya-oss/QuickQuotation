@@ -243,7 +243,15 @@ async def run_forever(interval: float = 1.0) -> None:
 
 
 if __name__ == "__main__":
+    from qq.process import start_worker
+
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
-    asyncio.run(run_once() if parser.parse_args().once else run_forever())
+    once = parser.parse_args().once
+
+    async def main() -> None:
+        await start_worker("jobs")
+        await (run_once() if once else run_forever())
+
+    asyncio.run(main())

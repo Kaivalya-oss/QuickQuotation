@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from qq.admin.auth import AdminContext, current_admin
 from qq.control.audit import audit
 from qq.control.billing import billing_view, payment_dict, record_payment
-from qq.control.billing_notices import notify_owners
+from qq.control.billing_notices import queue_notice
 from qq.control.db import control_session
 from qq.control.models import Plan, Subscription, SubscriptionEvent, SubscriptionPayment, Tenant
 from qq.errors import AppError, conflict, not_found, ok
@@ -66,7 +66,7 @@ async def add_payment(tenant_id: uuid.UUID, body: PaymentIn, ctx: AdminContext =
           target_type="subscription_payment", target_id=payment.id,
           summary=f"{payment.amount} for {payment.months} month(s), {previous} -> ACTIVE", ip=ctx.ip)
     if previous in ("PAST_DUE", "GRACE", "CANCELLED"):
-        await notify_owners(session, tenant, "REACTIVATED", sub.current_period_end)
+        await queue_notice(session, tenant, "REACTIVATED", sub.current_period_end)
     await session.commit()
     return ok({"payment": payment_dict(payment), "subscription": billing_view(sub, now())})
 

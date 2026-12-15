@@ -3,12 +3,15 @@
     uvicorn qq.apps:showroom_app   # showroom app: accounts + business data
     uvicorn qq.apps:admin_app      # Platform Admin app
 """
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 
 from qq.admin import auth as admin_auth
 from qq.errors import install_error_handlers, ok
+from qq.process import check_configuration, check_database_role
 from qq.settings import get_settings
 from qq.showroom import auth as showroom_auth
 
@@ -21,10 +24,18 @@ _SECURITY_HEADERS = {
 }
 
 
-def _base(title: str) -> FastAPI:
+def _base(title: str, process: str) -> FastAPI:
+    check_configuration(process)  # refuses unsafe or missing settings
     settings = get_settings()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        await check_database_role(process)
+        yield
+
     app = FastAPI(title=title, docs_url=None if settings.is_production else "/docs", redoc_url=None,
-                  openapi_url=None if settings.is_production else "/openapi.json")
+                  openapi_url=None if settings.is_production else "/openapi.json",
+                  lifespan=lifespan)
     install_error_handlers(app)
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
@@ -50,7 +61,7 @@ def _base(title: str) -> FastAPI:
 
 
 def create_showroom_app() -> FastAPI:
-    app = _base("QuickQuotation API")
+    app = _base("QuickQuotation API", "api")
     from qq.showroom import team
 
     app.include_router(showroom_auth.router, prefix="/api/v1/showroom")
@@ -71,7 +82,7 @@ def create_showroom_app() -> FastAPI:
 
 
 def create_admin_app() -> FastAPI:
-    app = _base("QuickQuotation Platform Admin API")
+    app = _base("QuickQuotation Platform Admin API", "admin-api")
     router = APIRouter(prefix="/api/v1/admin")
     from qq.admin import showrooms
 

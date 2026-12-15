@@ -1,8 +1,11 @@
 """Quotations. Scope: Owners and Heads of Sales see all; Salespersons see their own. Editing: Owners edit any,
 everyone else their own (Head of Sales editing others' is an open decision, so it defaults to own).
 
-Issued quotations are edited in place. Each edit bumps `version`; clients send it back as If-Match to avoid
-overwriting someone else's change (412 when stale). After issue, price or discount changes need a reason.
+Issued quotations are edited in place. Each edit bumps `version`; every change (status included) must send it back
+as If-Match: 428 without it, 412 when stale. After issue, price or discount changes need a reason.
+
+A quotation whose stored history fails its integrity check can't be viewed, printed, changed or sent
+(500 AUDIT_INTEGRITY_COMPROMISED); its history stays readable so the problem can be investigated.
 """
 import uuid
 from datetime import date, timedelta
@@ -15,12 +18,14 @@ from sqlalchemy import func, or_, select, text
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES
+from qq.showroom.crm_common import check_version
 from qq.showroom.customers import get_visible
 from qq.showroom.deps import Ctx, Paging, business, like
 from qq.showroom.pricing import Discount
 from qq.showroom.quotation_service import (EDITABLE, TRANSITIONS, OptionRequest, apply_discounts, commercial_state,
-                                           item_rows, option_row, options_of, price_option, read_document, record,
-                                           same_selection, snapshot, stored_document, stored_priced, verify_chain)
+                                           history_intact, item_rows, option_row, options_of, price_option,
+                                           read_document, record, require_intact, same_selection, snapshot,
+                                           stored_document, stored_priced)
 from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.quotations import Quotation, QuotationAuditEvent, QuotationDocument
 
@@ -108,12 +113,6 @@ async def _get(ctx: Ctx, quotation_id: uuid.UUID, lock: bool = False) -> Quotati
 def _can_edit(ctx: Ctx, quote: Quotation) -> None:
     if not ctx.is_owner and quote.created_by_membership_id != ctx.mid:
         raise AppError("FORBIDDEN", "You can only change your own quotations.", 403)
-
-
-def _check_version(quote: Quotation, if_match: str | None) -> None:
-    if if_match is not None and if_match.strip().strip('"').removeprefix("W/").strip('"') != str(quote.version):
-        raise AppError("PRECONDITION_FAILED", "Someone else changed this quotation. Reload it and try again.", 412,
-                       {"current_version": quote.version})
 
 
 async def _view(ctx: Ctx, quote: Quotation, response: Response | None = None) -> dict:
@@ -222,7 +221,9 @@ async def list_quotations(status: str | None = None, customer_id: uuid.UUID | No
 
 @router.get("/{quotation_id}")
 async def get_quotation(quotation_id: uuid.UUID, response: Response, ctx: Ctx = Depends(business(*ALL_ROLES))):
-    return ok(await _view(ctx, await _get(ctx, quotation_id), response))
+    quote = await _get(ctx, quotation_id)
+    await require_intact(ctx.db, quote)
+    return ok(await _view(ctx, quote, response))
 
 
 @router.put("/{quotation_id}")
@@ -230,7 +231,8 @@ async def edit(quotation_id: uuid.UUID, body: QuotationIn, response: Response,
                if_match: str | None = Header(None), ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
     quote = await _get(ctx, quotation_id, lock=True)
     _can_edit(ctx, quote)
-    _check_version(quote, if_match)
+    check_version(quote.version, if_match, "quotation")
+    await require_intact(ctx.db, quote)
     if quote.status not in EDITABLE:
         raise conflict(f"A {quote.status.lower()} quotation can't be changed.")
     if body.customer_id != quote.customer_id:
@@ -256,7 +258,8 @@ async def change_discounts(quotation_id: uuid.UUID, body: DiscountsIn, response:
                            if_match: str | None = Header(None), ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
     quote = await _get(ctx, quotation_id, lock=True)
     _can_edit(ctx, quote)
-    _check_version(quote, if_match)
+    check_version(quote.version, if_match, "quotation")
+    await require_intact(ctx.db, quote)
     if quote.status not in EDITABLE:
         raise conflict(f"A {quote.status.lower()} quotation can't be changed.")
     before = await commercial_state(ctx, quote)
@@ -281,9 +284,11 @@ async def change_discounts(quotation_id: uuid.UUID, body: DiscountsIn, response:
 
 @router.put("/{quotation_id}/status")
 async def change_status(quotation_id: uuid.UUID, body: StatusIn, response: Response,
-                        ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
+                        if_match: str | None = Header(None), ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
     quote = await _get(ctx, quotation_id, lock=True)
     _can_edit(ctx, quote)
+    check_version(quote.version, if_match, "quotation")
+    await require_intact(ctx.db, quote)
     if body.status not in TRANSITIONS[quote.status]:
         raise conflict(f"A {quote.status.lower()} quotation can't become {body.status.lower()}.",
                        details={"from": quote.status, "to": body.status})
@@ -311,7 +316,7 @@ async def history(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLE
     quote = await _get(ctx, quotation_id)
     events = (await ctx.db.execute(select(QuotationAuditEvent).where(QuotationAuditEvent.quotation_id == quote.id)
                                    .order_by(QuotationAuditEvent.sequence_number))).scalars().all()
-    return ok({"integrity_ok": await verify_chain(ctx.db, quote.id), "events": [
+    return ok({"integrity_ok": await history_intact(ctx.db, quote), "events": [
         {"sequence": e.sequence_number, "operation": e.operation_type, "actor": str(e.actor_membership_id),
          "actor_role": e.actor_role, "reason": e.change_reason, "post_acceptance": e.is_post_acceptance,
          "changes": e.commercial_data.get("changes", []), "version": e.commercial_data["state"]["version"],
@@ -342,6 +347,7 @@ async def pdf(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES)))
     """Drafts render on the fly, marked DRAFT. Issued quotations print the stored PDF for their current
     version, generated and stored the first time it's needed."""
     quote = await _get(ctx, quotation_id, lock=True)
+    await require_intact(ctx.db, quote)
     if quote.status == "DRAFT":
         from qq.showroom.branding import presentation_for
         from qq.showroom.pdf import render_quotation
@@ -379,4 +385,5 @@ async def document_pdf(quotation_id: uuid.UUID, document_id: uuid.UUID, ctx: Ctx
     doc = await ctx.db.get(QuotationDocument, document_id)
     if doc is None or doc.quotation_id != quote.id:
         raise not_found("Document")
+    await require_intact(ctx.db, quote)
     return _pdf_response(read_document(doc), f"{quote.quotation_number}-v{doc.quotation_version}.pdf")

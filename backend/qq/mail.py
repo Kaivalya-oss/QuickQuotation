@@ -8,8 +8,10 @@ Backends:
 import asyncio
 import logging
 import smtplib
+import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,7 +23,7 @@ log = logging.getLogger("qq.mail")
 
 class MailSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
-    backend: str = Field("console", alias="EMAIL_BACKEND")
+    backend: Literal["memory", "console", "smtp"] = Field("console", alias="EMAIL_BACKEND")
     from_address: str = Field("QuickQuotation <no-reply@quickquotation.invalid>", alias="EMAIL_FROM_ADDRESS")
     smtp_host: str = Field("", alias="EMAIL_SMTP_HOST")
     smtp_port: int = Field(587, alias="EMAIL_SMTP_PORT")
@@ -51,6 +53,7 @@ async def send(mail: Mail) -> None:
         SENT.append(mail)
         return
     if cfg.backend == "console":
+        # It writes invitation links to the log. Services also check this when they start (qq/process.py).
         if get_settings().is_production:
             raise RuntimeError("The console email backend can't be used in production")
         log.warning("EMAIL to=%s subject=%s\n%s", mail.to, mail.subject, mail.text)
@@ -66,7 +69,7 @@ def _smtp_send(cfg: MailSettings, mail: Mail) -> None:
         maintype, subtype = mime.split("/", 1)
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=20) as smtp:
-        smtp.starttls()
+        smtp.starttls(context=ssl.create_default_context())  # checks the server's certificate
         if cfg.smtp_user:
             smtp.login(cfg.smtp_user, cfg.smtp_password.get_secret_value())
         smtp.send_message(msg)

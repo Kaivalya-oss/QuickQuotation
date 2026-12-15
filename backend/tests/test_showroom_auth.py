@@ -2,7 +2,6 @@
 from datetime import timedelta
 
 from fastapi import Depends
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
 
 from qq.apps import create_showroom_app
@@ -11,7 +10,7 @@ from qq.control.models import Tenant, TenantMembership, UserSession
 from qq.security import REFRESH_GRACE, now, sha256
 from qq.errors import ok
 from qq.showroom.context import Caller, open_showroom_caller, require_roles
-from tests.conftest import PASSWORD, H, add_member, make_tenant, make_user
+from tests.conftest import PASSWORD, H, add_member, make_tenant, make_user, showroom_client
 
 S = "/api/v1/showroom"
 
@@ -34,7 +33,7 @@ def probe_app():
     async def _owner(caller: Caller = Depends(require_roles("OWNER"))):
         return ok(None)
 
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://showroom")
+    return showroom_client(app)
 
 
 async def test_single_showroom_member_lands_in_it(showroom):
@@ -97,9 +96,11 @@ async def test_a_reload_that_lost_the_rotated_token_keeps_the_session(showroom):
     assert (await showroom.get(f"{S}/me", headers=H(latest["access_token"]))).status_code == 200
     r = await showroom.post(f"{S}/auth/refresh", json={"refresh_token": latest["refresh_token"]})
     assert r.status_code == 200
-    # The response that was lost no longer works, and an unknown token never does.
+    # The response that was lost was never stored, so if it turns up someone else has it: the session ends.
     lost = first.json()["data"]["refresh_token"]
     assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": lost})).status_code == 401
+    newest = r.json()["data"]["refresh_token"]
+    assert (await showroom.post(f"{S}/auth/refresh", json={"refresh_token": newest})).status_code == 401
 
 
 async def test_deactivation_ends_the_session_on_the_next_request():

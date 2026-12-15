@@ -117,7 +117,11 @@ async def test_full_timeline_overdue_grace_read_only_and_back(admin, showroom):
     r = await pay(admin, s)
     assert r.json()["data"]["subscription"]["status"] == "ACTIVE"
     assert await can_write(showroom, s) == 201
-    assert "BILLING_REACTIVATED" in await owner_notices(showroom, s)
+    # The admin API can't open a showroom's database, so it queues the notice; the job sends it, once.
+    assert "BILLING_REACTIVATED" not in await owner_notices(showroom, s)
+    await run_once()
+    await run_once()
+    assert (await owner_notices(showroom, s)).count("BILLING_REACTIVATED") == 1
 
 
 async def test_catch_up_after_downtime_and_concurrent_runs(admin, showroom):

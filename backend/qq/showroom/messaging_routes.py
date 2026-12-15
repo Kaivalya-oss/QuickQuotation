@@ -20,7 +20,7 @@ from qq.messaging.policy import (FEATURE_KEYS, LIMIT_KEYS, check_recipient, coun
                                  period_bounds, period_key, store_counts)
 from qq.showroom.context import ALL_ROLES
 from qq.showroom.deps import Ctx, business
-from qq.showroom.quotation_service import options_of, stored_document
+from qq.showroom.quotation_service import options_of, require_intact, stored_document
 from qq.showroom.quotations import _can_edit, _get
 from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.messaging import CHANNELS, MessageStatusHistory, OutboundMessage
@@ -62,6 +62,7 @@ async def _send(ctx: Ctx, quotation_id: uuid.UUID, channel: str, key: str, overr
     ctx.needs(FEATURE_KEYS[channel])
     if quote.status not in SENDABLE:
         raise conflict("Issue the quotation before sending it.", "QUOTATION_NOT_ISSUED", {"status": quote.status})
+    await require_intact(ctx.db, quote)
     customer = await ctx.db.get(Customer, quote.customer_id)
     if customer is None or customer.deleted_at is not None:
         raise conflict("This quotation's customer has been deleted.")

@@ -1,18 +1,27 @@
 #!/bin/sh
-# Creates the two platform roles on first start of the local database.
-#   qq_control      owns the control-plane databases (qq_control, qq_control_test)
-#   qq_provisioner  creates showroom databases and their roles; owns nothing else
+# Creates the platform's database roles and control databases. Runs on the local database's first start, and is
+# safe to run again (it creates what is missing and resets the passwords to the configured ones).
+#   qq_control       owns the control databases. Migrations and console procedures only; no service uses it
+#   qq_provisioner   creates showroom databases and their roles; owns nothing else
+#   qq_api, qq_admin, qq_jobs, qq_provisioning
+#                    one per service; their rights are in backend/qq/control/grants.py, applied by migrations
 set -eu
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
-  -v control_pw="$QQ_CONTROL_PASSWORD" -v prov_pw="$QQ_PROVISIONER_PASSWORD" <<'SQL'
-CREATE ROLE qq_control LOGIN PASSWORD :'control_pw';
-CREATE ROLE qq_provisioner LOGIN CREATEDB CREATEROLE PASSWORD :'prov_pw';
-CREATE DATABASE qq_control OWNER qq_control;
-CREATE DATABASE qq_control_test OWNER qq_control;
+  -v control_pw="$QQ_CONTROL_PASSWORD" -v prov_pw="$QQ_PROVISIONER_PASSWORD" -v api_pw="$QQ_API_PASSWORD" \
+  -v admin_pw="$QQ_ADMIN_PASSWORD" -v jobs_pw="$QQ_JOBS_PASSWORD" -v provisioning_pw="$QQ_PROVISIONING_PASSWORD" <<'SQL'
+SELECT format('CREATE ROLE %I', r) FROM unnest(ARRAY['qq_control', 'qq_provisioner', 'qq_api', 'qq_admin', 'qq_jobs',
+  'qq_provisioning']) r WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) \gexec
+ALTER ROLE qq_control LOGIN PASSWORD :'control_pw';
+ALTER ROLE qq_provisioner LOGIN CREATEDB CREATEROLE PASSWORD :'prov_pw';
+ALTER ROLE qq_api LOGIN PASSWORD :'api_pw';
+ALTER ROLE qq_admin LOGIN PASSWORD :'admin_pw';
+ALTER ROLE qq_jobs LOGIN PASSWORD :'jobs_pw';
+ALTER ROLE qq_provisioning LOGIN PASSWORD :'provisioning_pw';
+SELECT format('CREATE DATABASE %I OWNER qq_control', d) FROM unnest(ARRAY['qq_control', 'qq_control_test']) d
+  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = d) \gexec
 REVOKE CONNECT ON DATABASE qq_control FROM PUBLIC;
 REVOKE CONNECT ON DATABASE qq_control_test FROM PUBLIC;
-GRANT CONNECT ON DATABASE qq_control, qq_control_test TO qq_control;
 SQL
 
 for db in qq_control qq_control_test; do

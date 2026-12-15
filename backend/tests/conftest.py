@@ -1,10 +1,15 @@
-"""Test harness. Uses only the qq_control_test database on the local qq stack; every test starts empty."""
+"""Test harness. Uses only the qq_control_test database on the local qq stack; every test starts empty.
+
+Each app and job runs as its own database role, exactly as deployed, so a missing or excessive right fails a test.
+Test set-up and checks run as the owner."""
+import contextvars
 import os
+import re
 import subprocess
 import sys
 import uuid
 
-os.environ.update(QQ_FAST_PASSWORD_HASHING="1", CONTROL_DB_NAME="qq_control_test", DB_NULLPOOL="1", APP_ENV="test", EMAIL_BACKEND="memory",
+os.environ.update(QQ_FAST_PASSWORD_HASHING="1", CONTROL_DB_NAME="qq_control_test", DB_NULLPOOL="1", APP_ENV="test", EMAIL_BACKEND="memory", BREACHED_PASSWORD_CHECK="off",
                   EXPOSE_INVITATION_TOKEN_IN_RESPONSE="1", SECRETS_DIR="/tmp/qq-test-secrets",
                   SHOWROOM_DB_PREFIX="qq_srt_", STORAGE_DIR="/tmp/qq-test-storage")
 
@@ -12,9 +17,57 @@ import pyotp  # noqa: E402
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
+from sqlalchemy import make_url, text  # noqa: E402
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine  # noqa: E402
+from sqlalchemy.pool import NullPool  # noqa: E402
+
+from qq.control import db  # noqa: E402
+from qq.settings import get_settings  # noqa: E402
+
+_role = contextvars.ContextVar("role", default=None)
+_PASSWORDS = {"qq_api": "QQ_DEV_API_PASSWORD", "qq_admin": "QQ_DEV_ADMIN_PASSWORD", "qq_jobs": "QQ_DEV_JOBS_PASSWORD",
+              "qq_provisioning": "QQ_DEV_PROVISIONING_PASSWORD"}
+
+
+def _engine(role: str | None):
+    if role is None:
+        return db.control_engine()
+    url = make_url(get_settings().control_url()).set(username=role, password=os.environ[_PASSWORDS[role]])
+    return create_async_engine(url, poolclass=NullPool)
+
+
+_engines = {role: _engine(role) for role in (None, *_PASSWORDS)}
+
+
+class _RoleSession(AsyncSession):
+    def __init__(self, bind=None, **kw):
+        super().__init__(_engines[_role.get()], **kw)
+
+
+_maker = async_sessionmaker(class_=_RoleSession, expire_on_commit=False)
+db.control_sessionmaker = lambda: _maker  # before anything else imports it
+
+
+def as_role(role: str, fn):
+    async def run(*args, **kw):
+        token = _role.set(role)
+        try:
+            return await fn(*args, **kw)
+        finally:
+            _role.reset(token)
+    return run
+
 
 from qq import mail  # noqa: E402
+from qq.jobs import cleanup, messaging, reminders, subscriptions  # noqa: E402
+from qq.provisioning import worker  # noqa: E402
+
+for _job in (cleanup, messaging, reminders, subscriptions):
+    _job.run_once = as_role("qq_jobs", _job.run_once)
+worker.provision = as_role("qq_provisioning", worker.provision)
+worker.run_once = as_role("qq_provisioning", worker.run_once)
+
 from qq.apps import create_admin_app, create_showroom_app  # noqa: E402
 from qq.showroom.tenant_db import dispose_all  # noqa: E402
 from qq.control.db import control_sessionmaker  # noqa: E402
@@ -66,15 +119,37 @@ async def _clean():
     await dispose_all()
 
 
+_VERSIONED = re.compile(r"^(/api/v1/(?:quotations|leads|follow-ups|test-rides)/[0-9a-f-]{36})"
+                        r"(?:/(?:status|discounts|assign|complete|cancel|confirm|reschedule|missed))?$")
+
+
+class ShowroomClient(AsyncClient):
+    """Behaves like the app's pages: before changing a record it has the current version, and sends it. A test that
+    passes its own If-Match (or an empty one) is left alone."""
+
+    async def request(self, method, url, **kw):
+        match = _VERSIONED.match(str(url))
+        headers = dict(kw.get("headers") or {})
+        if match and method in ("PUT", "POST") and "If-Match" not in headers:
+            seen = await super().request("GET", match[1], headers=headers)
+            if seen.status_code == 200:
+                kw["headers"] = {**headers, "If-Match": f'"{seen.json()["data"]["version"]}"'}
+        return await super().request(method, url, **kw)
+
+
+def showroom_client(app) -> ShowroomClient:
+    return ShowroomClient(transport=ASGITransport(app=as_role("qq_api", app)), base_url="http://showroom")
+
+
 @pytest_asyncio.fixture
 async def showroom():
-    async with AsyncClient(transport=ASGITransport(app=create_showroom_app()), base_url="http://showroom") as c:
+    async with showroom_client(create_showroom_app()) as c:
         yield c
 
 
 @pytest_asyncio.fixture
 async def admin():
-    async with AsyncClient(transport=ASGITransport(app=create_admin_app()), base_url="http://admin") as c:
+    async with AsyncClient(transport=ASGITransport(app=as_role("qq_admin", create_admin_app())), base_url="http://admin") as c:
         yield c
 
 

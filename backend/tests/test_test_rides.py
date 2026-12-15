@@ -103,7 +103,8 @@ async def test_concurrent_and_stale_changes(admin, showroom):
     results = await asyncio.gather(
         showroom.post(f"{url}/complete", headers=H(s.owner), json={"outcome": "Rode it"}),
         showroom.post(f"{url}/cancel", headers=H(s.head["tok"]), json={}))
-    assert sorted(r.status_code for r in results) == [200, 409]
+    codes = sorted(r.status_code for r in results)
+    assert codes[0] == 200 and codes[1] in (409, 412)  # refused as closed, or as based on an old version
     final = (await showroom.get(url, headers=H(s.owner))).json()["data"]["status"]
     assert final in ("COMPLETED", "CANCELLED")
     # A stale version is refused before anything else is checked.

@@ -25,7 +25,7 @@ from qq.control.models import (Plan, PlatformAdmin, Subscription, Tenant, Tenant
                                UserAccount)
 from qq.control.team import lock_tenant, refresh_activation
 from qq.provisioning.worker import names_for, provision
-from qq.secrets_store import secret_store
+from qq.secrets_store import owner_secret_store, secret_store
 from qq.security import hash_password, now
 from qq.settings import BACKEND_DIR, get_settings
 from qq.showroom.tenant_db import session_for
@@ -104,9 +104,9 @@ async def main() -> None:
             tenant = Tenant(name="Demo Motors", slug=SLUG, status="PROVISIONING")
             s.add(tenant)
             await s.flush()
-            store = secret_store()
             s.add(TenantDatabase(tenant_id=tenant.id, cluster_ref=get_settings().cluster_ref,
-                                 runtime_secret_ref=store.new_ref(), owner_secret_ref=store.new_ref(),
+                                 runtime_secret_ref=secret_store().new_ref(),
+                                 owner_secret_ref=owner_secret_store().new_ref(),
                                  **names_for(tenant.id)))
             s.add(Subscription(tenant_id=tenant.id, plan_code="BASIC", status="PENDING"))
             await s.commit()

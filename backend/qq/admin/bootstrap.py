@@ -4,7 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control.audit import audit
 from qq.control.models import AdminSession, LoginThrottle, PlatformAdmin
-from qq.security import check_password_policy, hash_password, now
+from qq.passwords import check_new_password
+from qq.security import hash_password, now
 
 
 class BootstrapError(Exception):
@@ -15,7 +16,7 @@ async def create_platform_admin(session: AsyncSession, email: str, password: str
                                 ) -> PlatformAdmin:
     if (await session.execute(select(PlatformAdmin.id))).first():
         raise BootstrapError("A Platform Admin already exists. There can be only one.")
-    check_password_policy(password)
+    await check_new_password(password)
     admin = PlatformAdmin(email=email.strip().lower(), full_name=full_name, password_hash=hash_password(password))
     session.add(admin)
     await session.flush()

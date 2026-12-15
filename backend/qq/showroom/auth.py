@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control import throttle
 from qq.control.db import control_session
-from qq.control.models import Tenant, TenantMembership, UserAccount, UserSession
+from qq.control.models import Tenant, TenantMembership, UserAccount, UserSession, UserSpentToken
 from qq.errors import AppError, forbidden, ok, unauthorized
 from qq.security import REFRESH_GRACE, SHOWROOM_AUDIENCE, issue_jwt, new_token, now, sha256, verify_password
 from qq.settings import get_settings
@@ -105,11 +105,13 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     row = (await session.execute(select(UserSession).where(UserSession.refresh_token_hash == digest)
                                  .with_for_update())).scalar_one_or_none()
     if row is None:
-        reused = (await session.execute(select(UserSession).where(UserSession.previous_refresh_hash == digest)
-                                        .with_for_update())).scalar_one_or_none()
+        # Not the current token. Every spent one is remembered, so this finds its session however old it is.
+        session_id = (await session.execute(select(UserSpentToken.session_id).where(
+            UserSpentToken.token_hash == digest))).scalar_one_or_none()
+        reused = await session.get(UserSession, session_id, with_for_update=True) if session_id else None
         if reused is None or reused.revoked_at is not None:
             raise unauthorized(_ENDED, "SESSION_REVOKED")
-        if reused.last_refreshed_at is None or now() - reused.last_refreshed_at > REFRESH_GRACE:
+        if reused.previous_refresh_hash != digest or now() - reused.last_refreshed_at > REFRESH_GRACE:
             # A spent token presented again: someone may hold a copy. End that whole session.
             reused.revoked_at, reused.revoked_reason = now(), "REFRESH_REUSED"
             await session.commit()
@@ -122,6 +124,7 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(control_sessi
     if row.refresh_token_hash == digest:
         row.previous_refresh_hash = digest
         row.last_refreshed_at = now()  # a grace re-presentation does not extend its own window
+    session.add(UserSpentToken(token_hash=row.refresh_token_hash, session_id=row.id))  # the one being replaced
     row.refresh_token_hash = sha256(new_refresh)
     data = await token_response(session, user, row, new_refresh)
     await session.commit()

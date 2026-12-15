@@ -21,7 +21,7 @@ from qq.control.models import (Plan, PlanEntitlement, PlatformAuditLog, Subscrip
 from qq.control.team import invite, lock_tenant, member_dict, refresh_activation, slugify, staff_usage
 from qq.errors import AppError, conflict, not_found, ok
 from qq.provisioning.worker import names_for, retry
-from qq.secrets_store import secret_store
+from qq.secrets_store import owner_secret_store, secret_store
 from qq.settings import get_settings
 
 router = APIRouter(dependencies=[Depends(current_admin)])
@@ -173,9 +173,9 @@ async def create_showroom(body: ShowroomIn, ctx: AdminContext = Depends(current_
         await session.flush()
     except IntegrityError:
         raise conflict("That slug is already in use.", "DUPLICATE")
-    store = secret_store()
     session.add(TenantDatabase(tenant_id=tenant.id, cluster_ref=get_settings().cluster_ref, state="REQUESTED",
-                               runtime_secret_ref=store.new_ref(), owner_secret_ref=store.new_ref(),
+                               runtime_secret_ref=secret_store().new_ref(),
+                               owner_secret_ref=owner_secret_store().new_ref(),
                                **names_for(tenant.id)))
     if plan is not None:
         session.add(Subscription(tenant_id=tenant.id, plan_code=plan.code, status="PENDING"))

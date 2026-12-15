@@ -12,8 +12,10 @@ from qq.settings import get_settings
 def control_engine() -> AsyncEngine:
     settings = get_settings()
     if settings.db_nullpool:  # tests: no connection reuse across event loops
-        return create_async_engine(settings.control_url(), poolclass=NullPool)
-    return create_async_engine(settings.control_url(), pool_size=10, max_overflow=10, pool_pre_ping=True)
+        return create_async_engine(settings.control_url(), poolclass=NullPool,
+                                   connect_args=settings.db_connect_args)
+    return create_async_engine(settings.control_url(), pool_size=10, max_overflow=10, pool_pre_ping=True,
+                               connect_args=settings.db_connect_args)
 
 
 @lru_cache

@@ -1,6 +1,6 @@
 """Subscription lifecycle job: moves subscriptions through overdue, grace and read-only, and sends billing notices.
 
-    python -m qq.jobs.subscriptions            # loop (every 15 minutes)
+    python -m qq.jobs.subscriptions            # loop: queued notices every minute, the lifecycle every 15
     python -m qq.jobs.subscriptions --once     # one pass
 
 Each subscription is handled in its own transaction with its row locked (SKIP LOCKED), so two copies of the job
@@ -15,7 +15,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 from qq.control.billing import advance, as_of, ist_date, read_only_from
-from qq.control.billing_notices import notify_owners
+from qq.control.billing_notices import deliver_queued, notify_owners
 from qq.control.db import control_sessionmaker
 from qq.control.models import Subscription, Tenant
 
@@ -34,6 +34,7 @@ class PassResult:
 async def run_once(at: datetime | None = None) -> PassResult:
     at = as_of(at)
     result = PassResult()
+    result.notices += await send_queued()
     async with control_sessionmaker()() as session:
         tenant_ids = (await session.execute(select(Subscription.tenant_id).where(
             Subscription.status.in_(("ACTIVE", "PAST_DUE", "GRACE")),
@@ -65,14 +66,29 @@ async def run_once(at: datetime | None = None) -> PassResult:
     return result
 
 
-async def run_forever(interval: float = 900.0) -> None:
+async def send_queued() -> int:
+    async with control_sessionmaker()() as session:
+        return await deliver_queued(session)
+
+
+async def run_forever(interval: float = 60.0, lifecycle_every: int = 15) -> None:
+    turn = 0
     while True:
-        await run_once()
+        await (run_once() if turn % lifecycle_every == 0 else send_queued())
+        turn += 1
         await asyncio.sleep(interval)
 
 
 if __name__ == "__main__":
+    from qq.process import start_worker
+
     logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
-    asyncio.run(run_once() if parser.parse_args().once else run_forever())
+    once = parser.parse_args().once
+
+    async def main() -> None:
+        await start_worker("jobs")
+        await (run_once() if once else run_forever())
+
+    asyncio.run(main())

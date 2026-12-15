@@ -33,7 +33,7 @@ async def engine_for(tenant_id: uuid.UUID) -> AsyncEngine:
     url = URL.create("postgresql+asyncpg", username=row.runtime_role_name,
                      password=secret_store().get(row.runtime_secret_ref), host=s.db_host, port=s.db_port,
                      database=row.database_name)
-    connect_args = {} if s.db_sslmode == "disable" else {"ssl": s.db_sslmode}
+    connect_args = s.db_connect_args
     if s.db_nullpool:
         engine = create_async_engine(url, poolclass=NullPool, connect_args=connect_args)
     else:

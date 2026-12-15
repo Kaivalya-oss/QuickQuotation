@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq import mail
 from qq.control.models import SubscriptionNotice, Tenant, TenantDatabase, TenantMembership, UserAccount
+from qq.security import now
 
 log = logging.getLogger("qq.billing")
 IST = timedelta(hours=5, minutes=30)
@@ -56,11 +57,48 @@ async def notify_owners(control: AsyncSession, tenant: Tenant, kind: str, period
                         extra: dict | None = None) -> bool:
     """Sends the notice unless it was already sent for this period. Returns True if it was sent now.
     The caller commits the control session afterwards."""
-    inserted = (await control.execute(insert(SubscriptionNotice).values(
-        tenant_id=tenant.id, kind=kind, period_end=period_end).on_conflict_do_nothing(
-        constraint="uq_subscription_notices").returning(SubscriptionNotice.id))).first()
-    if inserted is None:
+    if not await _record(control, tenant, kind, period_end, sent_at=now()):
         return False
+    await _deliver(control, tenant, kind, period_end, extra)
+    return True
+
+
+async def queue_notice(control: AsyncSession, tenant: Tenant, kind: str, period_end: datetime) -> bool:
+    """For the admin API, which can't open a showroom's database: the subscriptions job sends it within a minute."""
+    return await _record(control, tenant, kind, period_end, sent_at=None)
+
+
+async def deliver_queued(control: AsyncSession) -> int:
+    """Sends queued notices, oldest first, each committed on its own. One that fails stays queued."""
+    ids = (await control.execute(select(SubscriptionNotice.id).where(SubscriptionNotice.sent_at.is_(None))
+                                 .order_by(SubscriptionNotice.created_at))).scalars().all()
+    sent = 0
+    for notice_id in ids:
+        try:
+            notice = (await control.execute(select(SubscriptionNotice).where(
+                SubscriptionNotice.id == notice_id, SubscriptionNotice.sent_at.is_(None))
+                .with_for_update(skip_locked=True))).scalar_one_or_none()
+            if notice is None:
+                continue
+            notice.sent_at = now()
+            await _deliver(control, await control.get(Tenant, notice.tenant_id), notice.kind, notice.period_end, None)
+            await control.commit()
+            sent += 1
+        except Exception:
+            await control.rollback()
+            log.exception("Billing notice %s failed; it stays queued", notice_id)
+    return sent
+
+
+async def _record(control: AsyncSession, tenant: Tenant, kind: str, period_end: datetime,
+                  sent_at: datetime | None) -> bool:
+    return (await control.execute(insert(SubscriptionNotice).values(
+        tenant_id=tenant.id, kind=kind, period_end=period_end, sent_at=sent_at).on_conflict_do_nothing(
+        constraint="uq_subscription_notices").returning(SubscriptionNotice.id))).first() is not None
+
+
+async def _deliver(control: AsyncSession, tenant: Tenant, kind: str, period_end: datetime,
+                   extra: dict | None) -> None:
     title, body = texts(kind, tenant, period_end, extra or {})
     owners = await _owners(control, tenant.id)
     db_row = await control.get(TenantDatabase, tenant.id)
@@ -75,4 +113,3 @@ async def notify_owners(control: AsyncSession, tenant: Tenant, kind: str, period
             await db.commit()
     for _, email in owners:
         await mail.send(mail.Mail(to=email, subject=title, text=f"{body}\n\nQuickQuotation"))
-    return True

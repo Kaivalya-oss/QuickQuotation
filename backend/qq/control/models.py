@@ -62,6 +62,14 @@ class UserSession(ControlBase):
     user_agent: Mapped[str | None] = mapped_column(String(255))
 
 
+class UserSpentToken(ControlBase):
+    """Every refresh token a session has used up. Seeing one again (outside the reload grace) ends the session."""
+    __tablename__ = "user_spent_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_sessions.id", ondelete="CASCADE"), nullable=False,
+                                                  index=True)
+
+
 class PlatformAdmin(ControlBase):
     """Exactly one row, enforced by the unique, always-true singleton_guard."""
     __tablename__ = "platform_admin"
@@ -94,6 +102,13 @@ class AdminSession(ControlBase):
     revoked_reason: Mapped[str | None] = mapped_column(String(40))
     ip_address: Mapped[str | None] = mapped_column(String(64))
     user_agent: Mapped[str | None] = mapped_column(String(255))
+
+
+class AdminSpentToken(ControlBase):
+    __tablename__ = "admin_spent_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("admin_sessions.id", ondelete="CASCADE"), nullable=False,
+                                                  index=True)
 
 
 class LoginThrottle(ControlBase):
@@ -341,11 +356,13 @@ class SubscriptionPayment(ControlBase):
 
 
 class SubscriptionNotice(ControlBase):
-    """Each billing notice is sent once per showroom and billing period (in-app and email together)."""
+    """Each billing notice is sent once per showroom and billing period (in-app and email together). sent_at is
+    null while it waits for the subscriptions job (the admin API only queues notices)."""
     __tablename__ = "subscription_notices"
     __table_args__ = (UniqueConstraint("tenant_id", "kind", "period_end", name="uq_subscription_notices"),)
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()

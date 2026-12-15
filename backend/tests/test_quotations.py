@@ -7,7 +7,7 @@ import asyncpg
 
 from qq.control.db import control_sessionmaker
 from qq.control.models import TenantDatabase
-from qq.secrets_store import secret_store
+from qq.secrets_store import owner_secret_store, secret_store
 from qq.settings import get_settings
 from tests.conftest import PASSWORD, H, admin_token, unique
 from tests.test_onboarding import A, open_showroom
@@ -169,13 +169,89 @@ async def test_status_rules_history_and_tamper_detection(admin, showroom):
         await conn.close()
     # ...and if someone with owner rights does, the chain shows it.
     conn = await asyncpg.connect(host=st.db_host, port=st.db_port, user=row.owner_role_name,
-                                 password=secret_store().get(row.owner_secret_ref), database=row.database_name)
+                                 password=owner_secret_store().get(row.owner_secret_ref), database=row.database_name)
     try:
         await conn.execute("UPDATE quotation_audit_events SET commercial_data = jsonb_set(commercial_data, "
                            "'{state,payment_mode}', '\"FINANCE\"') WHERE sequence_number = 1")
     finally:
         await conn.close()
     assert (await showroom.get(f"{url}/history", headers=H(s.owner))).json()["data"]["integrity_ok"] is False
+    await assert_blocked(showroom, s, q["id"], docs[0]["id"])
+
+
+async def assert_blocked(showroom, s, quotation_id, document_id):
+    """A quotation with damaged history can't be viewed, printed, changed or sent."""
+    url, h = f"{B}/quotations/{quotation_id}", {**H(s.owner), "If-Match": '"1"'}
+    body = {"company_discount": {"type": "AMOUNT", "value": "1"}, "reason": "x"}
+    for r in (await showroom.get(url, headers=h), await showroom.get(f"{url}/pdf", headers=h),
+              await showroom.get(f"{url}/documents/{document_id}/pdf", headers=h),
+              await showroom.put(f"{url}/discounts", headers=h, json=body),
+              await showroom.put(f"{url}/status", headers=h, json={"status": "CANCELLED"})):
+        assert r.status_code == 500 and r.json()["error"]["code"] == "AUDIT_INTEGRITY_COMPROMISED", r.text
+    assert (await showroom.get(f"{B}/quotations", headers=h)).status_code == 200  # the rest keeps working
+
+
+async def test_missing_newest_events_and_edited_snapshots_are_found(admin, showroom):
+    s = await setup(admin, showroom)
+    async with control_sessionmaker()() as c:
+        row = await c.get(TenantDatabase, uuid.UUID(s.tenant["id"]))
+    st = get_settings()
+    for damage in ("DELETE FROM quotation_audit_events WHERE quotation_id = $1 AND sequence_number = "
+                   "(SELECT max(sequence_number) FROM quotation_audit_events WHERE quotation_id = $1)",
+                   "UPDATE quotation_state_snapshots SET commercial_snapshot = commercial_snapshot || "
+                   "'{\"notes\": \"changed\"}' WHERE quotation_id = $1",
+                   "UPDATE quotation_documents SET content_hash = repeat('0', 64) WHERE quotation_id = $1"):
+        q = await quote(showroom, s.owner, s, compare_variant_id=s.dlx["id"], notes="Prefers blue")
+        url = f"{B}/quotations/{q['id']}"
+        for status in ("ISSUED", "ACCEPTED"):
+            assert (await showroom.put(f"{url}/status", headers=H(s.owner), json={"status": status})).status_code == 200
+        doc = (await showroom.get(f"{url}/documents", headers=H(s.owner))).json()["data"][0]
+        assert (await showroom.get(url, headers=H(s.owner))).status_code == 200
+        conn = await asyncpg.connect(host=st.db_host, port=st.db_port, user=row.owner_role_name,
+                                     password=owner_secret_store().get(row.owner_secret_ref), database=row.database_name)
+        try:
+            await conn.execute(damage, uuid.UUID(q["id"]))
+        finally:
+            await conn.close()
+        await assert_blocked(showroom, s, q["id"], doc["id"])
+
+
+async def test_viewing_while_someone_edits_never_reports_damage(admin, showroom):
+    s = await setup(admin, showroom)
+    q = await quote(showroom, s.owner, s)
+    url = f"{B}/quotations/{q['id']}"
+
+    async def edits():
+        for n in range(1, 9):
+            r = await showroom.put(f"{url}/discounts", headers=H(s.owner),
+                                   json={"company_discount": {"type": "AMOUNT", "value": str(n)}})
+            assert r.status_code == 200, r.text
+
+    async def views():
+        for _ in range(25):
+            assert (await showroom.get(url, headers=H(s.owner))).status_code == 200
+
+    await asyncio.gather(edits(), views(), views())
+
+
+async def test_every_change_must_say_which_version_it_is_based_on(admin, showroom):
+    s = await setup(admin, showroom)
+    q = await quote(showroom, s.owner, s)
+    none = {**H(s.owner), "If-Match": ""}
+    lead = (await showroom.post(f"{B}/leads", headers=H(s.owner), json={"customer_id": s.customer["id"]})).json()["data"]
+    for path, body in ((f"quotations/{q['id']}/status", {"status": "ISSUED"}),
+                       (f"quotations/{q['id']}/discounts", {"company_discount": {"type": "AMOUNT", "value": "5"}}),
+                       (f"quotations/{q['id']}", {"customer_id": s.customer["id"], "variant_id": s.std["id"]}),
+                       (f"leads/{lead['id']}/status", {"to_status": "CONTACTED"}),
+                       (f"leads/{lead['id']}/assign", {"assigned_to": None}), (f"leads/{lead['id']}", {"notes": "x"})):
+        r = await showroom.put(f"{B}/{path}", headers=none, json=body)
+        assert r.status_code == 428 and r.json()["error"]["code"] == "PRECONDITION_REQUIRED", path
+    # A price change made meanwhile isn't accepted unseen.
+    await showroom.put(f"{B}/quotations/{q['id']}/discounts", headers=H(s.owner),
+                       json={"company_discount": {"type": "AMOUNT", "value": "5"}})
+    r = await showroom.put(f"{B}/quotations/{q['id']}/status", headers={**H(s.owner), "If-Match": '"1"'},
+                           json={"status": "ISSUED"})
+    assert r.status_code == 412
 
 
 async def test_printing_uses_the_stored_pdf_per_version(admin, showroom):

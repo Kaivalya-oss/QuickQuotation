@@ -30,8 +30,10 @@ export function QuotationDetail() {
     qc.invalidateQueries({ queryKey: ["quotation-extra", id] });
   };
   const status = useMutation({
-    mutationFn: (to: QuotationStatus) => api(`/api/v1/quotations/${id}/status`, { method: "PUT", body: { status: to } }),
-    onSuccess: refresh,
+    // The version on screen goes with it: if the price changed meanwhile, the server refuses and the page reloads.
+    mutationFn: (to: QuotationStatus) => api(`/api/v1/quotations/${id}/status`, {
+      method: "PUT", headers: { "If-Match": `"${q.data?.version}"` }, body: { status: to } }),
+    onSettled: refresh,
   });
   const pdf = useMutation({
     mutationFn: async () => openPdf(await api<Response>(`/api/v1/quotations/${id}/pdf`, { raw: true })),

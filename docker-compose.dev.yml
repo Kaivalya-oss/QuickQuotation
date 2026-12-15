@@ -12,6 +12,10 @@ services:
       POSTGRES_DB: postgres
       QQ_CONTROL_PASSWORD: ${QQ_DEV_CONTROL_PASSWORD:?}
       QQ_PROVISIONER_PASSWORD: ${QQ_DEV_PROVISIONER_PASSWORD:?}
+      QQ_API_PASSWORD: ${QQ_DEV_API_PASSWORD:?run python infra/dev_env.py}
+      QQ_ADMIN_PASSWORD: ${QQ_DEV_ADMIN_PASSWORD:?run python infra/dev_env.py}
+      QQ_JOBS_PASSWORD: ${QQ_DEV_JOBS_PASSWORD:?run python infra/dev_env.py}
+      QQ_PROVISIONING_PASSWORD: ${QQ_DEV_PROVISIONING_PASSWORD:?run python infra/dev_env.py}
     ports:
       - "127.0.0.1:55432:5432"
     volumes:
@@ -42,19 +46,26 @@ services:
         condition: service_healthy
 
   # Local development servers (profile "dev"): docker compose -p qq -f docker-compose.dev.yml --env-file backend/.env --profile dev up -d
+  # As in production, each service gets only its own secrets and its own database role, so backend/.env is hidden
+  # from them.
   api:
     profiles: ["dev"]
     image: quickquotation-backend:dev
-    env_file: ./backend/.env
-    environment: &devenv
+    environment:
+      APP_ENV: development
       DB_HOST: postgres
       DB_PORT: "5432"
       SECRETS_DIR: /app/.secrets
       STORAGE_DIR: /app/.storage
       EMAIL_BACKEND: console
       APP_BASE_URL: http://localhost:5180   # links in invitation emails open the local showroom app
-    volumes:
+      CONTROL_DB_USER: qq_api
+      CONTROL_DB_PASSWORD: ${QQ_DEV_API_PASSWORD:?run python infra/dev_env.py}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
+      SHOWROOM_JWT_SIGNING_KEY: ${SHOWROOM_JWT_SIGNING_KEY:?}
+    volumes: &devvolumes
       - ./backend:/app
+      - /dev/null:/app/.env:ro
     command: ["uvicorn", "qq.apps:showroom_app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     ports:
       - "127.0.0.1:8100:8000"
@@ -65,10 +76,17 @@ services:
   admin-api:
     profiles: ["dev"]
     image: quickquotation-backend:dev
-    env_file: ./backend/.env
-    environment: *devenv
-    volumes:
-      - ./backend:/app
+    environment:
+      APP_ENV: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      EMAIL_BACKEND: console
+      APP_BASE_URL: http://localhost:5180
+      CONTROL_DB_USER: qq_admin
+      CONTROL_DB_PASSWORD: ${QQ_DEV_ADMIN_PASSWORD:?run python infra/dev_env.py}
+      ADMIN_JWT_SIGNING_KEY: ${ADMIN_JWT_SIGNING_KEY:?}
+      ADMIN_MFA_KEY: ${ADMIN_MFA_KEY:?run python infra/dev_env.py}
+    volumes: *devvolumes
     command: ["uvicorn", "qq.apps:admin_app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     ports:
       - "127.0.0.1:8101:8000"
@@ -79,11 +97,38 @@ services:
   workers:
     profiles: ["dev"]
     image: quickquotation-backend:dev
-    env_file: ./backend/.env
-    environment: *devenv
-    volumes:
-      - ./backend:/app
+    environment:
+      APP_ENV: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      SECRETS_DIR: /app/.secrets
+      STORAGE_DIR: /app/.storage
+      EMAIL_BACKEND: console
+      APP_BASE_URL: http://localhost:5180
+      CONTROL_DB_USER: qq_jobs
+      CONTROL_DB_PASSWORD: ${QQ_DEV_JOBS_PASSWORD:?run python infra/dev_env.py}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
+    volumes: *devvolumes
     command: ["python", "-m", "scripts.dev_workers"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  provisioning:
+    profiles: ["dev"]
+    image: quickquotation-backend:dev
+    environment:
+      APP_ENV: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      SECRETS_DIR: /app/.secrets
+      CONTROL_DB_USER: qq_provisioning
+      CONTROL_DB_PASSWORD: ${QQ_DEV_PROVISIONING_PASSWORD:?run python infra/dev_env.py}
+      PROVISIONER_DB_PASSWORD: ${QQ_DEV_PROVISIONER_PASSWORD:?}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
+      SECRETS_OWNER_KEY: ${SECRETS_OWNER_KEY:?run python infra/dev_env.py}
+    volumes: *devvolumes
+    command: ["python", "-m", "qq.provisioning.worker"]
     depends_on:
       postgres:
         condition: service_healthy
