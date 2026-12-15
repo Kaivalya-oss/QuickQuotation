@@ -122,7 +122,7 @@ async def list_leads(status: str | None = None, assigned_to: uuid.UUID | None = 
 
 @router.post("", status_code=201)
 async def create_lead(body: LeadIn, response: Response, ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
-    await get_visible(ctx, body.customer_id)
+    await get_visible(ctx, body.customer_id, attach=True)
     await _variant(ctx, body.interested_variant_id)
     assignee = await _assignee_for(ctx, body.assigned_to)
     lead = Lead(customer_id=body.customer_id, created_by_membership_id=ctx.mid, assigned_to_membership_id=assignee,

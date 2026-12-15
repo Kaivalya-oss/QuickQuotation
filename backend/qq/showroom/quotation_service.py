@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import Text, cast, func, or_, select
 
 from qq.errors import AppError, not_found
 from qq.security import now
@@ -254,15 +254,28 @@ async def require_intact(db, quote: Quotation) -> None:
                                                       "it can't be used. Please contact support.", 500)
 
 
+async def _redacted_intact(db, model, original_hash, data, quote: Quotation) -> set:
+    """Ids of rows whose notes were removed with a deleted customer, and that haven't changed since."""
+    expected = func.encode(func.sha256(func.convert_to(original_hash + cast(data, Text), "UTF8")), "hex")
+    return set((await db.execute(select(model.id).where(model.quotation_id == quote.id,
+                                                        model.redacted_hash == expected))).scalars())
+
+
 async def _consistent(db, quote: Quotation) -> bool:
     events = (await db.execute(select(QuotationAuditEvent).where(QuotationAuditEvent.quotation_id == quote.id)
                                .order_by(QuotationAuditEvent.sequence_number))).scalars().all()
     prev, documents = GENESIS, {}
+    redacted = await _redacted_intact(db, QuotationAuditEvent, QuotationAuditEvent.event_hash,
+                                      QuotationAuditEvent.commercial_data, quote) \
+        if any(e.redacted_hash for e in events) else set()
     for expected_seq, e in enumerate(events, start=1):
         if e.sequence_number != expected_seq or e.previous_event_hash != prev:
             return False
-        if event_hash(prev, e.sequence_number, e.quotation_id, e.created_at, e.actor_membership_id, e.operation_type,
-                      e.commercial_data, e.customer_id) != e.event_hash:
+        if e.redacted_hash:
+            if e.id not in redacted:
+                return False
+        elif event_hash(prev, e.sequence_number, e.quotation_id, e.created_at, e.actor_membership_id, e.operation_type,
+                        e.commercial_data, e.customer_id) != e.event_hash:
             return False
         prev = e.event_hash
         if e.operation_type == "DOCUMENT_GENERATED":
@@ -270,9 +283,16 @@ async def _consistent(db, quote: Quotation) -> bool:
     if len(events) != quote.current_audit_sequence:
         return False
     snapshots = {}
-    for snap in (await db.execute(select(QuotationStateSnapshot).where(
-            QuotationStateSnapshot.quotation_id == quote.id))).scalars():
-        if hashlib.sha256(canonical(snap.commercial_snapshot).encode()).hexdigest() != snap.snapshot_hash:
+    rows = (await db.execute(select(QuotationStateSnapshot).where(
+        QuotationStateSnapshot.quotation_id == quote.id))).scalars().all()
+    redacted = await _redacted_intact(db, QuotationStateSnapshot, QuotationStateSnapshot.snapshot_hash,
+                                      QuotationStateSnapshot.commercial_snapshot, quote) \
+        if any(s.redacted_hash for s in rows) else set()
+    for snap in rows:
+        if snap.redacted_hash:
+            if snap.id not in redacted:
+                return False
+        elif hashlib.sha256(canonical(snap.commercial_snapshot).encode()).hexdigest() != snap.snapshot_hash:
             return False
         snapshots[str(snap.id)] = snap.snapshot_hash
     stored = {str(d.id): d for d in (await db.execute(select(QuotationDocument).where(

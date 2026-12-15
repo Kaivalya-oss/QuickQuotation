@@ -50,6 +50,8 @@ async def _locked(session: AsyncSession, tenant_id: uuid.UUID) -> tuple[Tenant, 
 async def add_payment(tenant_id: uuid.UUID, body: PaymentIn, ctx: AdminContext = Depends(current_admin),
                       session: AsyncSession = Depends(control_session)):
     tenant, sub = await _locked(session, tenant_id)
+    if tenant.status == "CLOSED":
+        raise conflict("This showroom is closed. Reopen it before recording a payment.")
     plan = (await session.execute(select(Plan).where(Plan.code == sub.plan_code))).scalar_one()
     paid_at = body.paid_at or now()
     if paid_at.tzinfo is None:

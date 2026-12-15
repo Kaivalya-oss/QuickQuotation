@@ -125,7 +125,9 @@ class LoginThrottle(ControlBase):
 class Tenant(ControlBase):
     __tablename__ = "tenants"
     __table_args__ = (CheckConstraint("status IN ('PROVISIONING','AWAITING_OWNER','ACTIVE','SUSPENDED','CLOSED')",
-                                      name="ck_tenants_status"),)
+                                      name="ck_tenants_status"),
+                      CheckConstraint("delete_after IS NULL OR (status = 'CLOSED' AND closed_at IS NOT NULL)",
+                                      name="ck_tenants_deletion"))
     id: Mapped[uuid.UUID] = _pk()
     name: Mapped[str] = mapped_column(Text, nullable=False)
     slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
@@ -134,6 +136,11 @@ class Tenant(ControlBase):
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set once, when the showroom first opens; counts only until its first payment (entitlements.standing_of).
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Closing (admin/closing.py): its data is deleted at delete_after; deleted_at says it was.
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_reason: Mapped[str | None] = mapped_column(Text)
+    delete_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -167,7 +174,7 @@ class TenantDatabase(ControlBase):
     __tablename__ = "tenant_databases"
     __table_args__ = (CheckConstraint(
         "state IN ('REQUESTED','SECRETS_STORED','ROLES_CREATED','DATABASE_CREATED','PRIVILEGES_SET',"
-        "'MIGRATED','READY','FAILED')", name="ck_tenant_databases_state"),)
+        "'MIGRATED','READY','FAILED','DELETING','DELETED')", name="ck_tenant_databases_state"),)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
     cluster_ref: Mapped[str] = mapped_column(String(60), nullable=False)
     database_name: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)

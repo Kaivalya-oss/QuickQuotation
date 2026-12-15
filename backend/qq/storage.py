@@ -5,6 +5,7 @@ Keys always start with showrooms/<tenant id>/ so each showroom's files stay unde
 """
 import os
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -16,6 +17,10 @@ from qq.settings import BACKEND_DIR
 _KEY = re.compile(r"^showrooms/[0-9a-f-]{36}/[a-z]+/[A-Za-z0-9_.-]+$")
 
 
+# What may be deleted together: one quotation's PDFs, or everything of one showroom.
+_PREFIX = re.compile(r"^showrooms/[0-9a-f-]{36}/(?:quotations/[0-9a-f-]{36}_doc_)?$")
+
+
 class StorageSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
     directory: Path = Field(BACKEND_DIR / ".storage", alias="STORAGE_DIR")
@@ -23,6 +28,14 @@ class StorageSettings(BaseSettings):
 
 def quotation_pdf_key(tenant_id: uuid.UUID, quotation_id: uuid.UUID) -> str:
     return f"showrooms/{tenant_id}/quotations/{quotation_id}_doc_{uuid.uuid4().hex}.pdf"
+
+
+def quotation_pdf_prefix(tenant_id: uuid.UUID, quotation_id: uuid.UUID) -> str:
+    return f"showrooms/{tenant_id}/quotations/{quotation_id}_doc_"
+
+
+def showroom_prefix(tenant_id: uuid.UUID) -> str:
+    return f"showrooms/{tenant_id}/"
 
 
 class LocalObjectStore:
@@ -48,6 +61,17 @@ class LocalObjectStore:
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
+
+    def delete_prefix(self, prefix: str) -> None:
+        if not _PREFIX.match(prefix):
+            raise ValueError("Invalid prefix")
+        if prefix.endswith("/"):
+            if (self.root / prefix).exists():
+                shutil.rmtree(self.root / prefix)
+            return
+        path = self.root / prefix
+        for found in path.parent.glob(f"{path.name}*"):
+            found.unlink(missing_ok=True)
 
 
 def object_store() -> LocalObjectStore:

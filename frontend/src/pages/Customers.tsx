@@ -5,6 +5,7 @@ import type { Customer } from "../api/types";
 import { useRole } from "../auth/AuthContext";
 import { day } from "../components/format";
 import { Empty, ErrorText, Modal, PageHeader, Pager } from "../components/ui";
+import { DeleteCustomer } from "./DeleteCustomer";
 
 type Draft = { name: string; phone: string; email: string; address: string; city: string; notes: string;
   whatsapp_consent: boolean; reminders: boolean };
@@ -19,15 +20,11 @@ export function useCustomerSearch(search: string, page = 1) {
 
 export function Customers() {
   const role = useRole();
-  const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Customer | "new" | null>(null);
+  const [deleting, setDeleting] = useState<Customer | null>(null);
   const list = useCustomerSearch(search, page);
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/api/v1/customers/${id}`, { method: "DELETE" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["customers"] }),
-  });
 
   return (
     <div className="stack">
@@ -51,9 +48,7 @@ export function Customers() {
                   <td className="actions">
                     <button className="link" onClick={() => setEditing(c)}>Edit</button>
                     {role === "OWNER" && (
-                      <button className="link danger" onClick={() => {
-                        if (confirm(`Delete ${c.name}? Their quotations stay in the history.`)) remove.mutate(c.id);
-                      }}>Delete</button>
+                      <button className="link danger" onClick={() => setDeleting(c)}>Delete</button>
                     )}
                   </td>
                 </tr>
@@ -61,10 +56,11 @@ export function Customers() {
             </tbody>
           </table>
         ) : <Empty>{search ? "No customers match." : "No customers yet."}</Empty>}
-        <ErrorText error={list.error ?? remove.error} />
+        <ErrorText error={list.error} />
         {list.data && <Pager page={page} pages={list.data.pages} onPage={setPage} />}
       </section>
       {editing && <CustomerForm customer={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+      {deleting && <DeleteCustomer customer={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );
 }

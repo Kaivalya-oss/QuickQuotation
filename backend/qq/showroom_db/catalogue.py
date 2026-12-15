@@ -40,6 +40,9 @@ class Customer(ShowroomBase):
     reminders_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reminders_off_by: Mapped[str | None] = mapped_column(String(10))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set when the details above were wiped, and when the quotation PDFs were deleted (showroom/customer_deletion.py).
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    files_erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
 

@@ -34,7 +34,9 @@ export interface QuotationOption {
 export type QuotationStatus = "DRAFT" | "ISSUED" | "SENT" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "CANCELLED";
 export interface Quotation {
   id: string; number: string; status: QuotationStatus; version: number; payment_mode: "CASH" | "FINANCE";
-  valid_until: string | null; notes: string | null; customer: { id: string; name: string; phone: string };
+  valid_until: string | null; notes: string | null;
+  /** deleted: their details and PDFs are gone; only the figures are left. */
+  customer: { id: string; name: string; phone: string; deleted: boolean };
   created_by: string; created_at: string; updated_at: string; issued_at: string | null; accepted_at: string | null;
   primary: QuotationOption; comparison: QuotationOption | null;
 }

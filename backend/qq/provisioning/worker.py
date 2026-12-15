@@ -16,6 +16,7 @@ import re
 import secrets
 import uuid
 import zlib
+from contextlib import asynccontextmanager
 
 import asyncpg
 from sqlalchemy import func, select
@@ -152,31 +153,40 @@ async def _verify(row: TenantDatabase) -> None:
 
 # ---------- driver ----------
 
-async def provision(tenant_id: uuid.UUID) -> str:
-    """Advances one showroom as far as it will go. Returns the final state. Safe to call concurrently:
-    a per-showroom advisory lock makes a second caller skip."""
+@asynccontextmanager
+async def only_one(tenant_id: uuid.UUID):
+    """Yields True to one caller at a time per showroom, False to the others."""
     lock_key = zlib.crc32(f"qq-provision:{tenant_id}".encode())
     # The lock lives on its own connection, held for the whole run (session-level advisory lock).
     async with control_engine().connect() as lock_conn:
         got = (await lock_conn.execute(select(func.pg_try_advisory_lock(lock_key)))).scalar()
         await lock_conn.commit()
         if not got:
-            return "BUSY"
+            yield False
+            return
         try:
-            async with control_sessionmaker()() as session:
-                return await _run(session, tenant_id)
+            yield True
         finally:
             await lock_conn.execute(select(func.pg_advisory_unlock(lock_key)))
             await lock_conn.commit()
 
 
+async def provision(tenant_id: uuid.UUID) -> str:
+    """Advances one showroom as far as it will go. Returns the final state. Safe to call concurrently."""
+    async with only_one(tenant_id) as mine:
+        if not mine:
+            return "BUSY"
+        async with control_sessionmaker()() as session:
+            return await _run(session, tenant_id)
+
+
 async def _run(session, tenant_id: uuid.UUID) -> str:
     row = await session.get(TenantDatabase, tenant_id)
     tenant = await session.get(Tenant, tenant_id)
-    if row is None or row.state == "READY":
-        return row.state if row else "MISSING"
-    if row.state == "FAILED":
-        return "FAILED"
+    if row is None:
+        return "MISSING"
+    if row.state not in STEPS or row.state == "READY" or tenant.status == "CLOSED":
+        return row.state
     row.provisioning_attempts += 1
     await session.commit()
     actions = {"REQUESTED": lambda: _store_secrets(row), "SECRETS_STORED": lambda: _create_roles(row),
@@ -222,16 +232,20 @@ async def retry(session, tenant_id: uuid.UUID) -> bool:
 async def run_once() -> int:
     async with control_sessionmaker()() as session:
         pending = (await session.execute(select(TenantDatabase.tenant_id).where(
-            TenantDatabase.state.notin_(("READY", "FAILED"))))).scalars().all()
+            TenantDatabase.state.in_(STEPS[:-1]), TenantDatabase.tenant_id.in_(
+                select(Tenant.id).where(Tenant.status != "CLOSED"))))).scalars().all()
     for tenant_id in pending:
         await provision(tenant_id)
     return len(pending)
 
 
 async def run_forever(interval: float = 2.0) -> None:
+    from qq.provisioning import removal
+
     while True:
         try:
             await run_once()
+            await removal.run_once()
         except Exception:
             log.exception("Provisioning pass failed")
         await asyncio.sleep(interval)
@@ -247,6 +261,11 @@ if __name__ == "__main__":
 
     async def main() -> None:
         await start_worker("provisioning")
-        await (run_once() if once else run_forever())
+        if not once:
+            await run_forever()
+        from qq.provisioning import removal
+
+        await run_once()
+        await removal.run_once()
 
     asyncio.run(main())

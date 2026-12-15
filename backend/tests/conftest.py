@@ -61,12 +61,13 @@ def as_role(role: str, fn):
 
 from qq import mail  # noqa: E402
 from qq.jobs import cleanup, messaging, reminders, subscriptions  # noqa: E402
-from qq.provisioning import worker  # noqa: E402
+from qq.provisioning import removal, worker  # noqa: E402
 
 for _job in (cleanup, messaging, reminders, subscriptions):
     _job.run_once = as_role("qq_jobs", _job.run_once)
 worker.provision = as_role("qq_provisioning", worker.provision)
 worker.run_once = as_role("qq_provisioning", worker.run_once)
+removal.run_once = as_role("qq_provisioning", removal.run_once)
 
 from qq.apps import create_admin_app, create_showroom_app  # noqa: E402
 from qq.showroom.tenant_db import dispose_all  # noqa: E402

@@ -122,6 +122,7 @@ services:
       DB_HOST: postgres
       DB_PORT: "5432"
       SECRETS_DIR: /app/.secrets
+      STORAGE_DIR: /app/.storage   # to delete a closed showroom's files
       CONTROL_DB_USER: qq_provisioning
       CONTROL_DB_PASSWORD: ${QQ_DEV_PROVISIONING_PASSWORD:?run python infra/dev_env.py}
       PROVISIONER_DB_PASSWORD: ${QQ_DEV_PROVISIONER_PASSWORD:?}

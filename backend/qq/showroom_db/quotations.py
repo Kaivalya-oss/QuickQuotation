@@ -116,6 +116,8 @@ class QuotationAuditEvent(ShowroomBase):
     source: Mapped[str] = mapped_column(String(30), nullable=False, default="API")
     previous_event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Set when a deleted customer's notes were removed: protects what is left, since event_hash covers the original.
+    redacted_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = created()
 
 
@@ -134,6 +136,7 @@ class QuotationStateSnapshot(ShowroomBase):
     commercial_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
     identifying_snapshot: Mapped[dict | None] = mapped_column(JSONB)
     snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    redacted_hash: Mapped[str | None] = mapped_column(String(64))
     captured_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = created()
 

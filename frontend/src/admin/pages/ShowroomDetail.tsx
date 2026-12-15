@@ -4,6 +4,7 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { day, rupees, titleCase, when } from "../../components/format";
 import { Empty, ErrorText, Modal, PageHeader, Status, SubscriptionStatus, fromInputDateTime, toInputDateTime } from "../../components/ui";
 import { A, LEGAL_FIELDS, api, type BillingView, type LegalIdentity, type ShowroomSummary } from "../api";
+import { CloseShowroom } from "./CloseShowroom";
 import { setupNote, usePlans } from "./Showrooms";
 
 interface Member {
@@ -45,8 +46,9 @@ export function ShowroomDetail() {
     queryKey: ["showroom", id],
     queryFn: () => api<Overview>(`${A}/showrooms/${id}/overview`),
     // While the database is being set up, keep checking so the page moves on by itself.
-    refetchInterval: (query) => (query.state.data?.status === "PROVISIONING"
-      && query.state.data.provisioning?.state !== "FAILED" ? 3000 : false),
+    refetchInterval: (query) => ((query.state.data?.status === "PROVISIONING"
+      && query.state.data.provisioning?.state !== "FAILED")
+      || query.state.data?.provisioning?.state === "DELETING" ? 3000 : false),
   });
   const s = q.data;
 
@@ -154,16 +156,17 @@ function OverviewTab({ s }: { s: Overview }) {
           </div>
           <ErrorText error={retry.error || reactivate.error} />
         </section>
+        {s.status === "CLOSED" && <CloseShowroom s={s} onChange={refresh} />}
 
         <section className="card">
           <div className="page-head">
             <h2>Owners</h2>
-            <div className="actions">
+            {s.status !== "CLOSED" && <div className="actions">
               {pendingOwner && (
                 <button onClick={() => invite.mutate(null)} disabled={invite.isPending}>Resend invitation</button>
               )}
               <button onClick={() => setInviting(true)}>Invite an Owner</button>
-            </div>
+            </div>}
           </div>
           {invite.isSuccess && !inviting && <p className="success small" role="status">Invitation sent. Earlier links for that address no longer work.</p>}
           <ErrorText error={!inviting && invite.error} />
@@ -185,6 +188,7 @@ function OverviewTab({ s }: { s: Overview }) {
             </table>
           )}
         </section>
+        {s.status !== "CLOSED" && <CloseShowroom s={s} onChange={refresh} />}
       </div>
 
       <section className="card">
@@ -320,7 +324,7 @@ function SubscriptionTab({ s }: { s: Overview }) {
           )}
         </dl>
         <div className="actions">
-          {currentPlan && <button className="primary" onClick={() => setPaying(true)}>Record payment</button>}
+          {currentPlan && s.status !== "CLOSED" && <button className="primary" onClick={() => setPaying(true)}>Record payment</button>}
           {sub?.status === "ACTIVE" && !sub.cancel_at_period_end && (
             <button onClick={() => setCancelling(true)}>End at period end</button>
           )}

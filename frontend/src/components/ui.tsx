@@ -29,7 +29,7 @@ const TONES: Record<string, string> = {
   REQUESTED: "blue", CONFIRMED: "amber", ACTIVE: "green", INVITED: "amber", DEACTIVATED: "grey",
   PENDING: "amber", PROCESSING: "amber", RETRYABLE: "amber", UNKNOWN_OUTCOME: "red", DEAD_LETTER: "red",
   PAST_DUE: "amber", GRACE: "amber", FREE_TRIAL: "blue", TRIAL_ENDED: "red",
-  PROVISIONING: "amber", AWAITING_OWNER: "amber", SUSPENDED: "red", CLOSED: "grey", FAILED: "red", READY: "green",
+  PROVISIONING: "amber", AWAITING_OWNER: "amber", SUSPENDED: "red", CLOSED: "grey", FAILED: "red", DELETING: "red", DELETED: "grey", READY: "green",
   APPROVED: "green", WITHDRAWN: "grey",
 };
 
@@ -54,9 +54,10 @@ export function ErrorText({ error }: { error: unknown }) {
 }
 
 /** A modal dialog using the native <dialog> element (focus trapping and Escape come with it). */
-export function Modal({ title, open, onClose, children, onSubmit, submitLabel = "Save", busy = false, wide = false }: {
+export function Modal({ title, open, onClose, children, onSubmit, submitLabel = "Save", busy = false, wide = false,
+  danger = false, disabled = false }: {
   title: string; open: boolean; onClose: () => void; children: ReactNode; onSubmit?: (e: FormEvent) => void;
-  submitLabel?: string; busy?: boolean; wide?: boolean;
+  submitLabel?: string; busy?: boolean; wide?: boolean; danger?: boolean; disabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -73,7 +74,7 @@ export function Modal({ title, open, onClose, children, onSubmit, submitLabel = 
         {onSubmit && (
           <footer>
             <button type="button" onClick={onClose}>Cancel</button>
-            <button className="primary" type="submit" disabled={busy}>{busy ? "Working…" : submitLabel}</button>
+            <button className={danger ? "danger" : "primary"} type="submit" disabled={busy || disabled}>{busy ? "Working…" : submitLabel}</button>
           </footer>
         )}
       </form>

@@ -10,6 +10,7 @@ import logging
 import smtplib
 import ssl
 from dataclasses import dataclass, field
+from datetime import date
 from email.message import EmailMessage
 from typing import Literal
 
@@ -73,6 +74,16 @@ def _smtp_send(cfg: MailSettings, mail: Mail) -> None:
         if cfg.smtp_user:
             smtp.login(cfg.smtp_user, cfg.smtp_password.get_secret_value())
         smtp.send_message(msg)
+
+
+def showroom_closed_mail(to: str, showroom: str, deletes_on: date) -> Mail:
+    on = f"{deletes_on:%d %B %Y}"
+    return Mail(to=to, subject=f"{showroom} is closed on QuickQuotation", text=(
+        f"{showroom} has been closed on QuickQuotation, so you and your staff can no longer sign in to it.\n\n"
+        f"Its data (customers, leads, quotations and files) will be permanently deleted on {on}. After that it can't be "
+        "brought back.\n\n"
+        "If this is a mistake, or you need a copy of your records, contact QuickQuotation before that date.\n\n"
+        "QuickQuotation"))
 
 
 def invitation_mail(to: str, showroom: str, role: str, token: str) -> Mail:

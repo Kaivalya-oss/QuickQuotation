@@ -1,5 +1,6 @@
 """Customers. A Salesperson sees customers they created, have quoted, or hold a lead for; managers see all. Deleting is Owner-only
-(soft delete). Out-of-scope customers are reported as not found."""
+and permanent (customer_deletion.py). Out-of-scope customers are reported as not found."""
+import logging
 import re
 import uuid
 
@@ -9,12 +10,15 @@ from sqlalchemy import or_, select
 
 from qq.errors import not_found, ok
 from qq.security import now
+from qq.messaging.policy import refresh_cache
 from qq.showroom.context import ALL_ROLES, OWNER
+from qq.showroom.customer_deletion import erase, erase_files, what_goes
 from qq.showroom.deps import Ctx, Paging, business, like
 from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.quotations import Quotation
 
 router = APIRouter(tags=["customers"])
+log = logging.getLogger("qq.customers")
 
 
 def normalise_phone(raw: str) -> str:
@@ -69,10 +73,13 @@ def visible(ctx: Ctx, query):
                            Customer.id.in_(leads)))
 
 
-async def get_visible(ctx: Ctx, customer_id: uuid.UUID, lock: bool = False) -> Customer:
+async def get_visible(ctx: Ctx, customer_id: uuid.UUID, lock: bool = False, attach: bool = False) -> Customer:
+    """attach=True when adding something to the customer: they can't be deleted until that is saved."""
     query = visible(ctx, select(Customer).where(Customer.id == customer_id))
     if lock:
         query = query.with_for_update()
+    elif attach:
+        query = query.with_for_update(read=True, key_share=True)
     c = (await ctx.db.execute(query)).scalar_one_or_none()
     if c is None:
         raise not_found("Customer")
@@ -134,10 +141,22 @@ async def update_customer(customer_id: uuid.UUID, body: CustomerIn,
     return ok(customer_dict(c))
 
 
+@router.get("/customers/{customer_id}/deletion")
+async def deletion_preview(customer_id: uuid.UUID, ctx: Ctx = Depends(business(OWNER))):
+    await get_visible(ctx, customer_id)
+    return ok(await what_goes(ctx, customer_id))
+
+
 @router.delete("/customers/{customer_id}")
-async def delete_customer(customer_id: uuid.UUID, ctx: Ctx = Depends(business(OWNER, write=True))):
-    c = await get_visible(ctx, customer_id, lock=True)
-    c.deleted_at = now()
-    ctx.log("CUSTOMER_DELETED", "customer", c.id)
-    await ctx.db.commit()
+async def delete_customer(customer_id: uuid.UUID, ctx: Ctx = Depends(business(OWNER))):
+    """Permanent. Allowed while the showroom is read-only too: an unpaid bill is no reason to keep someone's details."""
+    await get_visible(ctx, customer_id)
+    touched = await erase(ctx, customer_id)
+    for channel, month in touched:
+        await refresh_cache(ctx.control, ctx.db, ctx.caller.tenant_id, channel, month)
+    await ctx.control.commit()
+    try:
+        await erase_files(ctx.db, ctx.caller.tenant_id, customer_id)
+    except Exception:
+        log.exception("Couldn't delete the PDFs of customer %s; the clean-up job will", customer_id)
     return ok(None)

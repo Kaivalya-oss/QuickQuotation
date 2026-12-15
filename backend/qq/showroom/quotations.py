@@ -22,6 +22,7 @@ from qq.showroom.crm_common import check_version
 from qq.showroom.customers import get_visible
 from qq.showroom.deps import Ctx, Paging, business, like
 from qq.showroom.pricing import Discount
+from qq.showroom.customer_deletion import require_customer
 from qq.showroom.quotation_service import (EDITABLE, TRANSITIONS, OptionRequest, apply_discounts, commercial_state,
                                            history_intact, item_rows, option_row, options_of, price_option,
                                            read_document, record, require_intact, same_selection, snapshot,
@@ -122,7 +123,8 @@ async def _view(ctx: Ctx, quote: Quotation, response: Response | None = None) ->
         response.headers["ETag"] = f'"{quote.version}"'
     return {"id": str(quote.id), "number": quote.quotation_number, "status": quote.status, "version": quote.version,
             "payment_mode": quote.payment_mode, "valid_until": quote.valid_until, "notes": quote.notes,
-            "customer": {"id": str(customer.id), "name": customer.name, "phone": customer.phone},
+            "customer": {"id": str(customer.id), "name": customer.name, "phone": customer.phone,
+                         "deleted": customer.deleted_at is not None},
             "created_by": str(quote.created_by_membership_id), "created_at": quote.created_at,
             "updated_at": quote.updated_at, "issued_at": quote.issued_at, "accepted_at": quote.accepted_at,
             "primary": state["options"][0], "comparison": state["options"][1] if len(state["options"]) > 1 else None}
@@ -187,7 +189,7 @@ def _needs_reason(quote: Quotation, changes: list, reason: str | None) -> None:
 
 @router.post("", status_code=201)
 async def create(body: QuotationIn, response: Response, ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
-    await get_visible(ctx, body.customer_id)
+    await get_visible(ctx, body.customer_id, attach=True)
     seq = (await ctx.db.execute(text("SELECT nextval('quotation_number_seq')"))).scalar_one()
     quote = Quotation(quotation_number=f"QQ-{date.today().year}-{seq:06d}", customer_id=body.customer_id,
                       created_by_membership_id=ctx.mid, status="DRAFT", payment_mode=body.payment_mode,
@@ -235,6 +237,7 @@ async def edit(quotation_id: uuid.UUID, body: QuotationIn, response: Response,
     await require_intact(ctx.db, quote)
     if quote.status not in EDITABLE:
         raise conflict(f"A {quote.status.lower()} quotation can't be changed.")
+    await require_customer(ctx, quote)
     if body.customer_id != quote.customer_id:
         raise AppError("BAD_REQUEST", "A quotation's customer can't be changed. Create a new quotation.", 400)
     before = await commercial_state(ctx, quote)
@@ -262,6 +265,7 @@ async def change_discounts(quotation_id: uuid.UUID, body: DiscountsIn, response:
     await require_intact(ctx.db, quote)
     if quote.status not in EDITABLE:
         raise conflict(f"A {quote.status.lower()} quotation can't be changed.")
+    await require_customer(ctx, quote)
     before = await commercial_state(ctx, quote)
     # Discounts only: the stored prices stay as they are; the catalogue is never consulted.
     for o, items in await options_of(ctx, quote.id):
@@ -347,6 +351,7 @@ async def pdf(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES)))
     """Drafts render on the fly, marked DRAFT. Issued quotations print the stored PDF for their current
     version, generated and stored the first time it's needed."""
     quote = await _get(ctx, quotation_id, lock=True)
+    await require_customer(ctx, quote)
     await require_intact(ctx.db, quote)
     if quote.status == "DRAFT":
         from qq.showroom.branding import presentation_for
@@ -385,5 +390,6 @@ async def document_pdf(quotation_id: uuid.UUID, document_id: uuid.UUID, ctx: Ctx
     doc = await ctx.db.get(QuotationDocument, document_id)
     if doc is None or doc.quotation_id != quote.id:
         raise not_found("Document")
+    await require_customer(ctx, quote)
     await require_intact(ctx.db, quote)
     return _pdf_response(read_document(doc), f"{quote.quotation_number}-v{doc.quotation_version}.pdf")

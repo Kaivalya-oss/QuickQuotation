@@ -104,7 +104,8 @@ async def _summary(session: AsyncSession, t: Tenant) -> dict:
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == t.id))).scalar_one_or_none()
     return {"id": str(t.id), "name": t.name, "slug": t.slug, "status": t.status, "created_at": t.created_at,
             "activated_at": t.activated_at, "trial_ends_at": t.trial_ends_at if never_paid(sub) else None,
-            "suspended_reason": t.suspended_reason,
+            "suspended_reason": t.suspended_reason, "closed_at": t.closed_at, "closed_reason": t.closed_reason,
+            "delete_after": t.delete_after, "deleted_at": t.deleted_at,
             "provisioning": None if db is None else {"state": db.state, "attempts": db.provisioning_attempts,
                                                      "last_error_code": db.last_error_code,
                                                      "failed_at_state": db.failed_at_state},
@@ -209,6 +210,8 @@ async def owner_invitation(tenant_id: uuid.UUID, body: OwnerInviteIn, ctx: Admin
                            session: AsyncSession = Depends(control_session)):
     """Sends a new Owner invitation (to a new address, or again to a pending one). Earlier links stop working."""
     tenant = await find_tenant(session, tenant_id, lock=True)
+    if tenant.status == "CLOSED":
+        raise conflict("This showroom is closed.")
     email = body.email
     if email is None:
         pending = (await session.execute(select(TenantMembership).where(

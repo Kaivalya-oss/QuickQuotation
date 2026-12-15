@@ -48,7 +48,7 @@ export function Leads() {
             <thead><tr><th>Customer</th><th>Status</th><th>Source</th><th>Assigned to</th><th>Last activity</th></tr></thead>
             <tbody>{list.data.items.map((l) => (
               <tr key={l.id} className="clickable" onClick={() => navigate(`/leads/${l.id}`)}>
-                <td>{l.customer.name}<span className="muted small"> · {l.customer.phone}</span></td>
+                <td>{l.customer.name}{l.customer.phone && <span className="muted small"> · {l.customer.phone}</span>}</td>
                 <td><Status value={l.status} /></td><td>{l.source ?? "—"}</td><td>{nameOf(l.assigned_to)}</td>
                 <td>{when(l.last_activity_at)}</td>
               </tr>
@@ -131,7 +131,7 @@ export function LeadDetail() {
       </PageHeader>
       <section className="card">
         <dl className="facts">
-          <dt>Phone</dt><dd>{l.customer.phone}</dd><dt>Assigned to</dt><dd>{nameOf(l.assigned_to)}</dd>
+          <dt>Phone</dt><dd>{l.customer.phone || "—"}</dd><dt>Assigned to</dt><dd>{nameOf(l.assigned_to)}</dd>
           <dt>Source</dt><dd>{l.source ?? "—"}</dd><dt>Created</dt><dd>{when(l.created_at)}</dd>
           {l.lost_reason && <><dt>Lost because</dt><dd>{l.lost_reason}</dd></>}
           {l.notes && <><dt>Notes</dt><dd>{l.notes}</dd></>}

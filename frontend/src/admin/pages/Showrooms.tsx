@@ -14,6 +14,8 @@ export function usePlans() {
 
 /** What the admin most needs to know about where a showroom is, in a few words. */
 export function setupNote(s: ShowroomSummary): string | null {
+  if (s.deleted_at) return "Data deleted";
+  if (s.status === "CLOSED" && s.delete_after) return `Data will be deleted on ${day(s.delete_after)}`;
   if (s.provisioning?.state === "FAILED") return "Database setup failed";
   if (s.status === "PROVISIONING") return "Setting up the database";
   if (s.status === "AWAITING_OWNER") return "Waiting for the Owner to accept";

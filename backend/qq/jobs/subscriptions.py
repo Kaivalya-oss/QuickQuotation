@@ -40,7 +40,8 @@ async def run_once(at: datetime | None = None) -> PassResult:
     async with control_sessionmaker()() as session:
         tenant_ids = (await session.execute(select(Subscription.tenant_id).where(
             Subscription.status.in_(("ACTIVE", "PAST_DUE", "GRACE")),
-            Subscription.current_period_end.is_not(None)))).scalars().all()
+            Subscription.current_period_end.is_not(None), Subscription.tenant_id.in_(
+                select(Tenant.id).where(Tenant.status != "CLOSED"))))).scalars().all()
     for tenant_id in tenant_ids:
         async with control_sessionmaker()() as session:
             try:

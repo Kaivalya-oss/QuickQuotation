@@ -99,6 +99,9 @@ def create_admin_app() -> FastAPI:
     from qq.admin import billing as admin_billing
 
     router.include_router(admin_billing.router)
+    from qq.admin import closing as admin_closing
+
+    router.include_router(admin_closing.router)
     from qq.admin import plan_requests as admin_plan_requests
 
     router.include_router(admin_plan_requests.router)

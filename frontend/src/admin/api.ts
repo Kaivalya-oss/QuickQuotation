@@ -26,6 +26,10 @@ export interface ShowroomSummary {
   /** Only until the first payment. */
   trial_ends_at: string | null;
   suspended_reason: string | null;
+  closed_at: string | null;
+  closed_reason: string | null;
+  delete_after: string | null;
+  deleted_at: string | null;
   provisioning: Provisioning | null;
   subscription: { plan_code: string; status: string } | null;
 }

@@ -46,14 +46,15 @@ export function QuotationDetail() {
   const role = session?.active_tenant?.role;
   const mine = quote.created_by === session?.active_tenant?.membership_id;
   const canChange = role === "OWNER" || mine;
-  const sendable = ["ISSUED", "SENT", "ACCEPTED"].includes(quote.status);
-  const editable = ["DRAFT", "ISSUED", "SENT", "ACCEPTED"].includes(quote.status);
+  const gone = quote.customer.deleted;
+  const sendable = !gone && ["ISSUED", "SENT", "ACCEPTED"].includes(quote.status);
+  const editable = !gone && ["DRAFT", "ISSUED", "SENT", "ACCEPTED"].includes(quote.status);
 
   return (
     <div className="stack">
       <PageHeader title={quote.number}>
         <Status value={quote.status} />
-        <button onClick={() => pdf.mutate()} disabled={pdf.isPending}>{quote.status === "DRAFT" ? "Preview PDF" : "Print / PDF"}</button>
+        {!gone && <button onClick={() => pdf.mutate()} disabled={pdf.isPending}>{quote.status === "DRAFT" ? "Preview PDF" : "Print / PDF"}</button>}
         {canChange && sendable && <>
           <button onClick={() => setDialog("email")}>Send by email</button>
           <button onClick={() => setDialog("whatsapp")}>Send on WhatsApp</button>
@@ -67,10 +68,11 @@ export function QuotationDetail() {
           </button>
         ))}
       </PageHeader>
+      {gone && <p className="card muted">This customer was deleted, and the quotation's PDFs with them. The figures are kept for your records.</p>}
       <ErrorText error={status.error ?? pdf.error} />
       <section className="card">
         <dl className="facts">
-          <dt>Customer</dt><dd>{quote.customer.name} · {quote.customer.phone}</dd>
+          <dt>Customer</dt><dd>{quote.customer.name}{quote.customer.phone && ` · ${quote.customer.phone}`}</dd>
           <dt>Payment</dt><dd>{titleCase(quote.payment_mode)}</dd>
           <dt>Valid until</dt><dd>{day(quote.valid_until)}</dd>
           <dt>Created</dt><dd>{when(quote.created_at)}</dd>
@@ -89,7 +91,7 @@ export function QuotationDetail() {
       </div>
       {tab === "pricing" && <Pricing options={[quote.primary, ...(quote.comparison ? [quote.comparison] : [])]} />}
       {tab === "history" && <History id={quote.id} />}
-      {tab === "documents" && <Documents id={quote.id} />}
+      {tab === "documents" && <Documents id={quote.id} gone={gone} />}
       {tab === "messages" && <Messages id={quote.id} />}
       <button className="link" onClick={() => navigate("/quotations")}>← All quotations</button>
 
@@ -168,7 +170,7 @@ const fmt = (v: unknown, field = "") => {
   return /^[A-Z_]+$/.test(s) ? titleCase(s) : s; // statuses such as ISSUED read as "Issued"
 };
 
-function Documents({ id }: { id: string }) {
+function Documents({ id, gone }: { id: string; gone: boolean }) {
   const d = useQuery({ queryKey: ["quotation-extra", id, "documents"],
     queryFn: () => api<QuotationDocument[]>(`/api/v1/quotations/${id}/documents`) });
   const get = useMutation({
@@ -182,7 +184,7 @@ function Documents({ id }: { id: string }) {
           <thead><tr><th>Version</th><th>Made</th><th>For</th><th /></tr></thead>
           <tbody>{d.data.map((doc) => (
             <tr key={doc.id}><td>v{doc.version}</td><td>{when(doc.generated_at)}</td><td>{titleCase(doc.source)}</td>
-              <td><button className="link" onClick={() => get.mutate(doc)}>Download</button></td></tr>
+              <td>{gone ? <span className="muted">Deleted</span> : <button className="link" onClick={() => get.mutate(doc)}>Download</button>}</td></tr>
           ))}</tbody>
         </table>
       ) : <Empty>No stored PDFs yet. One is saved when the issued quotation is printed or sent.</Empty>}

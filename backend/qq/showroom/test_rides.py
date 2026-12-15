@@ -133,7 +133,7 @@ async def list_rides(date_: date | None = Query(None, alias="date"), status: str
 
 @router.post("", status_code=201)
 async def schedule(body: RideIn, response: Response, ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
-    await get_visible(ctx, body.customer_id)
+    await get_visible(ctx, body.customer_id, attach=True)
     variant = await ctx.db.get(Variant, body.variant_id)
     if variant is None or variant.deleted_at is not None or not variant.is_active:
         raise not_found("Vehicle")

@@ -6,7 +6,7 @@ used only to run migrations and the console procedures in scripts/. A right that
     qq_api          the showroom API
     qq_admin        the Platform Admin API
     qq_jobs         background jobs (messages, reminders, subscriptions, clean-up)
-    qq_provisioning the worker that creates showroom databases
+    qq_provisioning the worker that creates showroom databases, and deletes those of closed showrooms
 
 S, I, U, D = SELECT, INSERT, UPDATE, DELETE. "S(a,b)" = SELECT on those columns only.
 """
@@ -42,7 +42,11 @@ GRANTS: dict[str, dict[str, str]] = {
         "tenant_message_usage": "S I U", "platform_audit_log": _AUDIT_WRITE,
     },
     "qq_provisioning": {
-        "tenants": "S U", "tenant_memberships": "S", "tenant_databases": "S U", "platform_audit_log": _AUDIT_WRITE,
+        "tenants": "S U", "tenant_databases": "S U", "platform_audit_log": _AUDIT_WRITE,
+        # Deleting a closed showroom's people and requests (provisioning/removal.py).
+        "tenant_memberships": "S D", "user_accounts": "S(id) D", "user_sessions": "S(tenant_id) D",
+        "legal_identity_change_requests": "S(tenant_id) D", "plan_change_requests": "S(tenant_id) D",
+        "tenant_message_usage": "S(tenant_id) D",
     },
 }
 OWNER_ROLE = "qq_control"
