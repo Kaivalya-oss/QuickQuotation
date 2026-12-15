@@ -80,14 +80,14 @@ def _page(items: list, total: int, page: int, page_size: int) -> dict:
             "pages": max(1, math.ceil(total / page_size)) if total else 0}
 
 
-async def _tenant(session: AsyncSession, tenant_id: uuid.UUID, lock: bool = False) -> Tenant:
+async def find_tenant(session: AsyncSession, tenant_id: uuid.UUID, lock: bool = False) -> Tenant:
     tenant = await (lock_tenant(session, tenant_id) if lock else session.get(Tenant, tenant_id))
     if tenant is None:
         raise not_found("Showroom")
     return tenant
 
 
-async def _plan(session: AsyncSession, code: str) -> Plan:
+async def find_plan(session: AsyncSession, code: str) -> Plan:
     plan = (await session.execute(select(Plan).where(Plan.code == code))).scalar_one_or_none()
     if plan is None:
         raise not_found("Plan")
@@ -166,7 +166,7 @@ async def list_showrooms(status: str | None = None, search: str | None = Query(N
 @router.post("/showrooms", status_code=201)
 async def create_showroom(body: ShowroomIn, ctx: AdminContext = Depends(current_admin),
                           session: AsyncSession = Depends(control_session)):
-    plan = await _plan(session, body.plan_code) if body.plan_code else None
+    plan = await find_plan(session, body.plan_code) if body.plan_code else None
     tenant = Tenant(name=body.name.strip(), slug=body.slug or f"{slugify(body.name)}-{uuid.uuid4().hex[:6]}",
                     status="PROVISIONING")
     session.add(tenant)
@@ -194,7 +194,7 @@ async def create_showroom(body: ShowroomIn, ctx: AdminContext = Depends(current_
 
 @router.get("/showrooms/{tenant_id}/overview")
 async def overview(tenant_id: uuid.UUID, session: AsyncSession = Depends(control_session)):
-    tenant = await _tenant(session, tenant_id)
+    tenant = await find_tenant(session, tenant_id)
     rows = (await session.execute(select(TenantMembership, UserAccount.full_name)
                                   .outerjoin(UserAccount, UserAccount.id == TenantMembership.user_id)
                                   .where(TenantMembership.tenant_id == tenant.id, TenantMembership.role == "OWNER")
@@ -208,7 +208,7 @@ async def overview(tenant_id: uuid.UUID, session: AsyncSession = Depends(control
 async def owner_invitation(tenant_id: uuid.UUID, body: OwnerInviteIn, ctx: AdminContext = Depends(current_admin),
                            session: AsyncSession = Depends(control_session)):
     """Sends a new Owner invitation (to a new address, or again to a pending one). Earlier links stop working."""
-    tenant = await _tenant(session, tenant_id, lock=True)
+    tenant = await find_tenant(session, tenant_id, lock=True)
     email = body.email
     if email is None:
         pending = (await session.execute(select(TenantMembership).where(
@@ -231,7 +231,7 @@ async def owner_invitation(tenant_id: uuid.UUID, body: OwnerInviteIn, ctx: Admin
 @router.post("/showrooms/{tenant_id}/suspend")
 async def suspend(tenant_id: uuid.UUID, body: ReasonIn, ctx: AdminContext = Depends(current_admin),
                   session: AsyncSession = Depends(control_session)):
-    tenant = await _tenant(session, tenant_id, lock=True)
+    tenant = await find_tenant(session, tenant_id, lock=True)
     if tenant.status == "CLOSED":
         raise conflict("This showroom is closed.")
     tenant.status, tenant.suspended_reason = "SUSPENDED", body.reason
@@ -244,7 +244,7 @@ async def suspend(tenant_id: uuid.UUID, body: ReasonIn, ctx: AdminContext = Depe
 @router.post("/showrooms/{tenant_id}/reactivate")
 async def reactivate(tenant_id: uuid.UUID, ctx: AdminContext = Depends(current_admin),
                      session: AsyncSession = Depends(control_session)):
-    tenant = await _tenant(session, tenant_id, lock=True)
+    tenant = await find_tenant(session, tenant_id, lock=True)
     if tenant.status != "SUSPENDED":
         raise conflict("This showroom isn't suspended.")
     tenant.status, tenant.suspended_reason = "PROVISIONING", None
@@ -258,7 +258,7 @@ async def reactivate(tenant_id: uuid.UUID, ctx: AdminContext = Depends(current_a
 @router.post("/showrooms/{tenant_id}/database/retry")
 async def retry_database(tenant_id: uuid.UUID, ctx: AdminContext = Depends(current_admin),
                          session: AsyncSession = Depends(control_session)):
-    tenant = await _tenant(session, tenant_id)
+    tenant = await find_tenant(session, tenant_id)
     if not await retry(session, tenant.id):
         raise conflict("Provisioning hasn't failed, so there is nothing to retry.")
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, action="PROVISIONING_RETRIED", tenant_id=tenant.id,
@@ -293,7 +293,7 @@ async def create_plan(body: PlanIn, ctx: AdminContext = Depends(current_admin),
 @router.patch("/plans/{code}")
 async def update_plan(code: str, body: PlanPatch, ctx: AdminContext = Depends(current_admin),
                       session: AsyncSession = Depends(control_session)):
-    plan = await _plan(session, code)
+    plan = await find_plan(session, code)
     for field, value in body.model_dump(exclude_unset=True).items():
         if value is not None or field == "description":
             setattr(plan, field, value)
@@ -305,10 +305,10 @@ async def update_plan(code: str, body: PlanPatch, ctx: AdminContext = Depends(cu
 
 @router.get("/plans/{code}/entitlements")
 async def get_entitlements(code: str, session: AsyncSession = Depends(control_session)):
-    plan = await _plan(session, code)
+    plan = await find_plan(session, code)
     rows = (await session.execute(select(PlanEntitlement).where(PlanEntitlement.plan_code == plan.code))).scalars()
     return ok({"features": {r.feature_key: r.value for r in rows},
-               "catalogue": [{"key": f.key, "kind": f.kind.value, "label": f.label,
+               "catalogue": [{"key": f.key, "kind": f.kind.value, "label": f.label, "available": f.available,
                               "default": f.base if f.kind != Kind.RESTRICTED else False}
                              for f in CATALOGUE.values()]})
 
@@ -316,7 +316,7 @@ async def get_entitlements(code: str, session: AsyncSession = Depends(control_se
 @router.put("/plans/{code}/entitlements")
 async def put_entitlements(code: str, body: EntitlementsIn, ctx: AdminContext = Depends(current_admin),
                            session: AsyncSession = Depends(control_session)):
-    plan = await _plan(session, code)
+    plan = await find_plan(session, code)
     clean = validate_grants(body.features)
     existing = {r.feature_key: r for r in (await session.execute(
         select(PlanEntitlement).where(PlanEntitlement.plan_code == plan.code))).scalars()}
@@ -350,11 +350,8 @@ async def list_subscriptions(status: str | None = None, page: int = Query(1, ge=
                     total, page, page_size))
 
 
-@router.put("/showrooms/{tenant_id}/subscription")
-async def assign_plan(tenant_id: uuid.UUID, body: AssignPlanIn, ctx: AdminContext = Depends(current_admin),
-                      session: AsyncSession = Depends(control_session)):
-    tenant = await _tenant(session, tenant_id, lock=True)
-    plan = await _plan(session, body.plan_code)
+async def change_plan(session: AsyncSession, tenant: Tenant, plan: Plan, ctx: AdminContext) -> Subscription:
+    """Puts a showroom on a plan, effective at once. Call with the showroom locked; the caller commits."""
     if not plan.is_active:
         raise conflict("That plan is no longer offered.")
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant.id))).scalar_one_or_none()
@@ -366,6 +363,15 @@ async def assign_plan(tenant_id: uuid.UUID, body: AssignPlanIn, ctx: AdminContex
     _sub_event(session, tenant.id, "PLAN_CHANGED", old, plan.code, ctx)
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, action="SUBSCRIPTION_PLAN_SET", tenant_id=tenant.id,
           target_type="subscription", target_id=tenant.id, summary=f"{old} -> {plan.code}", ip=ctx.ip)
+    return sub
+
+
+@router.put("/showrooms/{tenant_id}/subscription")
+async def assign_plan(tenant_id: uuid.UUID, body: AssignPlanIn, ctx: AdminContext = Depends(current_admin),
+                      session: AsyncSession = Depends(control_session)):
+    tenant = await find_tenant(session, tenant_id, lock=True)
+    plan = await find_plan(session, body.plan_code)
+    sub = await change_plan(session, tenant, plan, ctx)
     await session.commit()
     return ok({"plan_code": sub.plan_code, "status": sub.status})
 
@@ -374,7 +380,7 @@ async def assign_plan(tenant_id: uuid.UUID, body: AssignPlanIn, ctx: AdminContex
 async def set_subscription_status(tenant_id: uuid.UUID, body: SubscriptionStatusIn,
                                   ctx: AdminContext = Depends(current_admin),
                                   session: AsyncSession = Depends(control_session)):
-    tenant = await _tenant(session, tenant_id, lock=True)
+    tenant = await find_tenant(session, tenant_id, lock=True)
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant.id))).scalar_one_or_none()
     if sub is None:
         raise conflict("Assign a plan first.")

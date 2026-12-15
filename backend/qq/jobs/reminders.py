@@ -11,6 +11,9 @@ reminder once. Only ACTIVE showrooms with a READY database are processed, and on
 PROVISIONAL settings (OD-5, ADR-12 are open): REMINDER_LEAD_MINUTES (default 60) is how far ahead "upcoming"
 reminders go out. MISSED_AFTER_HOURS is unset by default, so follow-ups are never marked MISSED automatically;
 when set, SCHEDULED follow-ups that many hours overdue are marked MISSED by the system.
+
+Where the plan includes leads.inactivity_detection, each person is told once a day, from QUIET_DIGEST_HOUR (IST,
+default 9), how many of their leads have gone quiet; managers get the whole showroom's number.
 """
 import argparse
 import asyncio
@@ -39,6 +42,7 @@ log = logging.getLogger("qq.jobs.reminders")
 class ReminderSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
     lead_minutes: int = Field(60, alias="REMINDER_LEAD_MINUTES", ge=1, le=7 * 24 * 60)
+    quiet_digest_hour: int = Field(9, alias="QUIET_DIGEST_HOUR", ge=0, le=23)
     missed_after_hours: int | None = Field(None, alias="MISSED_AFTER_HOURS", ge=1)
 
 
@@ -57,6 +61,7 @@ class Showroom:
     active: set[uuid.UUID]
     managers: set[uuid.UUID]
     former: dict[uuid.UUID, str]  # inactive membership id -> deactivation stamp
+    quiet_alerts: bool
 
 
 async def _eligible_showrooms() -> list[Showroom]:
@@ -76,7 +81,8 @@ async def _eligible_showrooms() -> list[Showroom]:
                 active={m.id for m in members if m.status == "ACTIVE"},
                 managers={m.id for m in members if m.status == "ACTIVE" and m.role in ("OWNER", "HEAD_OF_SALES")},
                 former={m.id: (m.deactivated_at.isoformat() if m.deactivated_at else "unknown")
-                        for m in members if m.status != "ACTIVE"}))
+                        for m in members if m.status != "ACTIVE"},
+                quiet_alerts=plan.allows("leads.inactivity_detection")))
     return out
 
 
@@ -101,6 +107,26 @@ async def release_former_members_work(db, room: Showroom) -> int:
     return released
 
 
+async def quiet_lead_alerts(db, room: Showroom, cfg: ReminderSettings) -> int:
+    from qq.showroom.insights import QUIET_DAYS, quiet_by_assignee
+
+    current = now()
+    india = current + timedelta(hours=5, minutes=30)
+    if not room.quiet_alerts or india.hour < cfg.quiet_digest_hour:
+        return 0
+    counts = await quiet_by_assignee(db, current)
+    told = {mid: n for mid, n in counts.items() if mid in room.active}
+    if counts:
+        told.update({manager: sum(counts.values()) for manager in room.managers})
+    sent = 0
+    for mid, n in told.items():
+        leads, whose = "lead has" if n == 1 else "leads have", " in the showroom" if mid in room.managers else ""
+        sent += await push(db, recipient=mid, type_="LEADS_QUIET", title=f"{n} {leads} gone quiet{whose}",
+                           body=f"Nothing has happened for {QUIET_DAYS} days or more, and nothing is planned.",
+                           link="/insights", dedupe_key=f"leads-quiet:{india.date().isoformat()}")
+    return sent
+
+
 async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, int, int]:
     tenant_id, active = room.tenant_id, room.active
     current = now()
@@ -108,6 +134,7 @@ async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, i
     created = missed = 0
     async with await session_for(tenant_id) as db:
         released = await release_former_members_work(db, room)
+        created += await quiet_lead_alerts(db, room, cfg)
         upcoming = (await db.execute(select(FollowUp).where(
             FollowUp.status == "SCHEDULED", FollowUp.scheduled_at >= current, FollowUp.scheduled_at <= horizon)))\
             .scalars().all()

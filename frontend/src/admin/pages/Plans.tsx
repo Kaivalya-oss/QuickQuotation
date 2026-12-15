@@ -153,7 +153,7 @@ function EntitlementsForm({ plan, onClose }: { plan: Plan; onClose: () => void }
               {catalogue.filter((c) => c.kind === "RESTRICTED").map((c) => (
                 <label key={c.key} className="check">
                   <input type="checkbox" checked={Boolean(value(c.key, false))} onChange={(e) => set(c.key, e.target.checked)} />
-                  {c.label}
+                  {c.label}{!c.available && <span className="muted small">(not built yet)</span>}
                 </label>
               ))}
             </div>

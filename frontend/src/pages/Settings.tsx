@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { day, rupees, titleCase, when } from "../components/format";
@@ -249,7 +249,7 @@ function Subscription() {
         </dl>
         {b?.trial_ends_at && !b.read_only && <p className="muted">The free trial includes everything in the Basic plan. After it, the showroom is read-only until the first payment.</p>}
         {b?.read_only && <p className="warn-text">The showroom is read-only. You can still view and export everything; paying restores full access straight away.</p>}
-        <p className="muted small">Payments are recorded by QuickQuotation. Contact support to renew or change plans.</p>
+        <p className="muted small">Payments are recorded by QuickQuotation. <Link to="/plans">Compare or change plans</Link>.</p>
       </section>
       <section className="card">
         <h2>Payments</h2>

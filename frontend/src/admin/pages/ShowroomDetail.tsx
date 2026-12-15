@@ -23,7 +23,7 @@ interface Overview extends ShowroomSummary {
   entitlements: { plan_code: string | null; standing: string; features: Record<string, boolean>; limits: Record<string, number> };
 }
 
-interface CatalogueEntry { key: string; kind: "CORE" | "RESTRICTED" | "LIMIT"; label: string; default: boolean | number }
+interface CatalogueEntry { key: string; kind: "CORE" | "RESTRICTED" | "LIMIT"; label: string; available: boolean; default: boolean | number }
 
 export function useEntitlements(code: string | null | undefined) {
   return useQuery({

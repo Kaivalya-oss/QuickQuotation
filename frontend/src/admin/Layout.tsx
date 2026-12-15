@@ -10,6 +10,7 @@ const NAV = [
   { to: "/showrooms", label: "Showrooms" },
   { to: "/subscriptions", label: "Subscriptions" },
   { to: "/plans", label: "Plans" },
+  { to: "/plan-requests", label: "Plan requests" },
   { to: "/legal-requests", label: "Legal requests" },
   { to: "/activity", label: "Activity" },
   { to: "/security", label: "Security" },
@@ -25,10 +26,21 @@ export function usePendingLegalRequests() {
   });
 }
 
+export function usePendingPlanRequests() {
+  const signedIn = !!useAdminAuth().admin;
+  return useQuery({
+    queryKey: ["plan-requests", "PENDING"],
+    queryFn: () => api<unknown[]>(`${A}/plan-requests?status=PENDING`),
+    enabled: signedIn,
+    refetchInterval: 120_000,
+  });
+}
+
 export function AdminLayout() {
   const { admin, signOut, recoveryCodesLeft, setRecoveryCodesLeft } = useAdminAuth();
   const { pathname } = useLocation();
-  const pending = usePendingLegalRequests();
+  const waiting: Record<string, number | undefined> = {
+    "/legal-requests": usePendingLegalRequests().data?.length, "/plan-requests": usePendingPlanRequests().data?.length };
 
   if (!admin) return <Navigate to="/login" replace />;
 
@@ -43,7 +55,7 @@ export function AdminLayout() {
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"}>
               {n.label}
-              {n.to === "/legal-requests" && !!pending.data?.length && <span className="badge">{pending.data.length}</span>}
+              {!!waiting[n.to] && <span className="badge">{waiting[n.to]}</span>}
             </NavLink>
           ))}
         </nav>

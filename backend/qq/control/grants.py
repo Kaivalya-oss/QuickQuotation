@@ -21,7 +21,8 @@ GRANTS: dict[str, dict[str, str]] = {
         "user_accounts": "S I U", "user_sessions": "S I U", "user_spent_tokens": "S I", "login_throttle": "S I U D",
         "tenants": "S U", "tenant_memberships": "S I U", "tenant_databases": "S",
         "plans": "S", "plan_entitlements": "S", "subscriptions": "S", "subscription_payments": "S",
-        "tenant_legal_identity": "S", "legal_identity_change_requests": "S I U", "tenant_message_usage": "S I U",
+        "tenant_legal_identity": "S", "legal_identity_change_requests": "S I U", "plan_change_requests": "S I U",
+        "tenant_message_usage": "S I U",
         "platform_audit_log": _AUDIT_WRITE,
     },
     "qq_admin": {
@@ -30,7 +31,8 @@ GRANTS: dict[str, dict[str, str]] = {
         "tenants": "S I U", "tenant_memberships": "S I U", "tenant_databases": "S I U",
         "plans": "S I U", "plan_entitlements": "S I U D", "subscriptions": "S I U", "subscription_events": "S I",
         "subscription_payments": "S I", "subscription_notices": "S I", "tenant_legal_identity": "S I U",
-        "legal_identity_change_requests": "S U", "platform_audit_log": "S I",
+        "legal_identity_change_requests": "S U", "plan_change_requests": "S U",
+        "platform_audit_log": "S I",
     },
     "qq_jobs": {
         "user_accounts": "S(id,email,full_name,status)", "user_sessions": "S(id,expires_at,revoked_at) D",

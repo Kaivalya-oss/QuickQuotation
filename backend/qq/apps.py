@@ -66,17 +66,20 @@ def create_showroom_app() -> FastAPI:
 
     app.include_router(showroom_auth.router, prefix="/api/v1/showroom")
     app.include_router(team.router, prefix="/api/v1/showroom")
-    from qq.showroom import branding, legal
+    from qq.showroom import branding, legal, plans
 
     app.include_router(legal.router, prefix="/api/v1/showroom")
+    app.include_router(plans.router, prefix="/api/v1/showroom")
     app.include_router(branding.router, prefix="/api/v1/showroom")
     from qq.showroom import messaging_routes
 
     app.include_router(messaging_routes.usage_router, prefix="/api/v1/showroom")
     app.include_router(messaging_routes.router, prefix="/api/v1")
-    from qq.showroom import catalogue_routes, customers, follow_ups, leads, notifications, quotations, reports, test_rides
+    from qq.showroom import (catalogue_routes, customers, follow_ups, insights, leads, notifications, quotations,
+                             reports, test_rides)
 
-    for module in (catalogue_routes, customers, quotations, leads, follow_ups, test_rides, notifications, reports):
+    for module in (catalogue_routes, customers, quotations, leads, follow_ups, test_rides, notifications, reports,
+                   insights):
         app.include_router(module.router, prefix="/api/v1")
     return app
 
@@ -94,6 +97,9 @@ def create_admin_app() -> FastAPI:
     from qq.admin import billing as admin_billing
 
     router.include_router(admin_billing.router)
+    from qq.admin import plan_requests as admin_plan_requests
+
+    router.include_router(admin_plan_requests.router)
 
     @router.get("/me")
     async def me(ctx: admin_auth.AdminContext = Depends(admin_auth.current_admin)):

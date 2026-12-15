@@ -10,9 +10,11 @@ import { Customers } from "./pages/Customers";
 import { Dashboard } from "./pages/Dashboard";
 import { AcceptInvitation } from "./pages/AcceptInvitation";
 import { FollowUps } from "./pages/FollowUps";
+import { Insights } from "./pages/Insights";
 import { LeadDetail, Leads } from "./pages/Leads";
 import { Login } from "./pages/Login";
 import { Notifications } from "./pages/Notifications";
+import { Plans } from "./pages/Plans";
 import { QuotationDetail } from "./pages/QuotationDetail";
 import { QuotationNew, Quotations } from "./pages/Quotations";
 import { Reports } from "./pages/Reports";
@@ -65,6 +67,8 @@ function App() {
         <Route path="test-rides" element={<TestRides />} />
         <Route path="vehicles" element={<Vehicles />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="insights" element={<Insights />} />
+        <Route path="plans" element={<RequireRole roles={["OWNER"]}><Plans /></RequireRole>} />
         <Route path="team" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Team /></RequireRole>} />
         <Route path="settings" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Settings /></RequireRole>} />
         <Route path="notifications" element={<Notifications />} />

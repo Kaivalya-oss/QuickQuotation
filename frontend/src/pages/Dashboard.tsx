@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth, type Role } from "../auth/AuthContext";
 import { roleLabel, rupees, titleCase } from "../components/format";
+import { QuietHeadline, useQuietLeads } from "./Insights";
 
 interface Overview {
   period: { from: string; to: string; months: number };
@@ -26,6 +28,7 @@ export function Dashboard() {
     queryKey: ["dashboard"],
     queryFn: () => api<Overview>("/api/v1/dashboard/overview?months=6"),
   });
+  const quiet = useQuietLeads();
   if (isLoading) return <p className="muted">Loading…</p>;
   if (error || !data) return <p className="error">Couldn't load the dashboard.</p>;
   const peak = Math.max(1, ...data.trend.map((t) => t.quotations));
@@ -45,6 +48,13 @@ export function Dashboard() {
           </div>
         ))}
       </section>
+
+      {!!quiet.data?.count && (
+        <div className="card notice warn" role="status">
+          <span><QuietHeadline q={quiet.data} /></span>
+          <Link to="/insights">See who</Link>
+        </div>
+      )}
 
       {data.financials && (
         <section className="card">

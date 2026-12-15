@@ -22,8 +22,10 @@ const NAV: NavItem[] = [
   { to: "/test-rides", label: "Test rides" },
   { to: "/vehicles", label: "Vehicles" },
   { to: "/reports", label: "Reports" },
+  { to: "/insights", label: "Insights" },
   { to: "/team", label: "Team", roles: ["OWNER", "HEAD_OF_SALES"] },
   { to: "/settings", label: "Settings", roles: ["OWNER", "HEAD_OF_SALES"] },
+  { to: "/plans", label: "Plans", roles: ["OWNER"] },
 ];
 
 interface Trial {
@@ -44,7 +46,7 @@ function TrialNotice() {
           ? "Your free trial has ended. You can still view and export everything; your first payment restores full access."
           : `Free trial: ${left === 0 ? "ends today" : `${left} day${left === 1 ? "" : "s"} left`}.`}
       </span>
-      {" "}<Link to="/settings?tab=subscription">See subscription</Link>
+      {" "}<Link to="/plans">See plans</Link>
     </div>
   );
 }

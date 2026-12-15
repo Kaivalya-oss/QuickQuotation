@@ -12,10 +12,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from qq.control.models import PlanEntitlement, Subscription, Tenant
+from qq.control.models import Plan, PlanEntitlement, Subscription, Tenant
 from qq.errors import AppError, forbidden
 from qq.security import now
 
@@ -33,6 +33,7 @@ class Feature:
     label: str
     base: int | bool = False
     maximum: int = 1_000_000
+    available: bool = True  # False: promised in a plan but not built yet; customers see "coming soon"
 
 
 CATALOGUE: dict[str, Feature] = {f.key: f for f in (
@@ -49,16 +50,16 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("comm.email", Kind.RESTRICTED, "Send quotations by email"),
     # Intermediate and Advanced content.
     Feature("pdf.advanced_branding", Kind.RESTRICTED, "Advanced PDF branding and layouts"),
-    Feature("pdf.custom_template", Kind.RESTRICTED, "Custom PDF template"),
-    Feature("reminders.configurable", Kind.RESTRICTED, "Configurable reminder intervals"),
-    Feature("reminders.customer", Kind.RESTRICTED, "Automatic reminders to customers"),
-    Feature("leads.inactivity_detection", Kind.RESTRICTED, "Lead inactivity detection"),
-    Feature("reports.unattended_leads", Kind.RESTRICTED, "Unattended-lead reports"),
-    Feature("leads.auto_escalation", Kind.RESTRICTED, "Automatic lead escalation"),
-    Feature("analytics.performance_comparison", Kind.RESTRICTED, "Performance comparison"),
+    Feature("pdf.custom_template", Kind.RESTRICTED, "Custom PDF template", available=False),
+    Feature("reminders.configurable", Kind.RESTRICTED, "Configurable reminder intervals", available=False),
+    Feature("reminders.customer", Kind.RESTRICTED, "Automatic reminders to customers", available=False),
+    Feature("leads.inactivity_detection", Kind.RESTRICTED, "Leads gone quiet, with daily alerts"),
+    Feature("reports.unattended_leads", Kind.RESTRICTED, "Unattended leads by salesperson"),
+    Feature("leads.auto_escalation", Kind.RESTRICTED, "Automatic lead escalation", available=False),
+    Feature("analytics.performance_comparison", Kind.RESTRICTED, "Team performance comparison"),
     Feature("analytics.conversion_funnel", Kind.RESTRICTED, "Conversion funnel analytics"),
-    Feature("analytics.response_time", Kind.RESTRICTED, "Response-time tracking"),
-    Feature("analytics.followup_effectiveness", Kind.RESTRICTED, "Follow-up effectiveness reports"),
+    Feature("analytics.response_time", Kind.RESTRICTED, "Response-time tracking", available=False),
+    Feature("analytics.followup_effectiveness", Kind.RESTRICTED, "Follow-up effectiveness reports", available=False),
     Feature("support.priority", Kind.RESTRICTED, "Priority support"),
     # Limits.
     Feature("team.max_staff", Kind.LIMIT, "Staff (Heads of Sales and Salespersons)", 5, 10_000),
@@ -141,6 +142,14 @@ async def resolve(session: AsyncSession, tenant: Tenant) -> Entitlements:
     rows = await session.execute(select(PlanEntitlement.feature_key, PlanEntitlement.value)
                                  .where(PlanEntitlement.plan_code == plan_code))
     return compute(tenant, sub, dict(rows.tuples().all()))
+
+
+async def cheapest_plan_with(session: AsyncSession, key: str) -> str | None:
+    """The name of the lowest-priced plan on offer that includes a feature."""
+    return (await session.execute(
+        select(Plan.name).join(PlanEntitlement, PlanEntitlement.plan_code == Plan.code)
+        .where(Plan.is_active, PlanEntitlement.feature_key == key, cast(PlanEntitlement.value, String) == "true")
+        .order_by(Plan.price).limit(1))).scalar_one_or_none()
 
 
 def validate_grants(features: dict[str, object]) -> dict[str, object]:

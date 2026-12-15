@@ -33,6 +33,10 @@ def texts(kind: str, tenant: Tenant, due: datetime | None, extra: dict) -> tuple
         "TRIAL_ENDED": (f"{name}: free trial ended",
                         f"The free trial for {name} has ended, so it is read-only. You can still sign in, view and "
                         "export your records; your first payment restores full access straight away."),
+        "PLAN_APPROVED": (f"{name}: your plan has been changed",
+                          f"The plan you asked for is now set for {name}. Open Plans to see what it includes."),
+        "PLAN_REJECTED": (f"{name}: your plan request was declined",
+                          f"Your plan stays as it is. Open Plans in {name} to see the reason."),
         "DUE_IN_7_DAYS": (f"{name}: subscription due on {_day(due)}",
                           f"Your QuickQuotation subscription for {name} is due on {_day(due)}."),
         "DUE_TOMORROW": (f"{name}: subscription due tomorrow",
@@ -115,7 +119,8 @@ async def _deliver(control: AsyncSession, tenant: Tenant, kind: str, period_end:
         async with await session_for(tenant.id) as db:
             for membership_id, _ in owners:
                 await push(db, recipient=membership_id, type_=f"BILLING_{kind}", title=title, body=body,
-                           link="/settings/subscription", dedupe_key=f"billing:{kind}:{period_end.isoformat()}")
+                           link="/plans" if kind.startswith("PLAN_") else "/settings/subscription",
+                           dedupe_key=f"billing:{kind}:{period_end.isoformat()}")
             await db.commit()
     for _, email in owners:
         await mail.send(mail.Mail(to=email, subject=title, text=f"{body}\n\nQuickQuotation"))

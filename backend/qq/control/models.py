@@ -302,6 +302,27 @@ class LegalIdentityChangeRequest(ControlBase):
     updated_at: Mapped[datetime] = _updated()
 
 
+class PlanChangeRequest(ControlBase):
+    """An Owner asking to change plan; the Platform Admin decides. At most one is waiting per showroom."""
+    __tablename__ = "plan_change_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('PENDING','APPROVED','REJECTED','WITHDRAWN')", name="ck_plan_request_status"),
+        Index("uq_plan_request_pending", "tenant_id", unique=True, postgresql_where=text("status = 'PENDING'")),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False,
+                                                 index=True)
+    from_plan: Mapped[str | None] = mapped_column(String(40))
+    to_plan: Mapped[str] = mapped_column(ForeignKey("plans.code", onupdate="CASCADE"), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="PENDING")
+    requested_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)  # membership id
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    decided_reason: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
 # ---------- message usage (Tier 1: the showroom's monthly allowance) ----------
 
 class TenantMessageUsage(ControlBase):
