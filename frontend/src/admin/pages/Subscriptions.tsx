@@ -40,7 +40,7 @@ export function Subscriptions() {
           </select>
         </div>
         <p className="muted small">
-          A new showroom gets a 14-day free trial of the Advanced plan (Pending here), then is read-only until its first
+          A new showroom gets a 14-day free trial of the Advanced plan's features with Basic's limits (Pending here), then is read-only until its first
           payment. When a paid period ends unpaid the subscription is Past due, moves to Grace 3 days later, and is Cancelled
           (showroom read-only) 7 days after that. Recording a payment on the showroom's page makes it active again at
           once.

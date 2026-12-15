@@ -44,7 +44,7 @@ function TrialNotice() {
       <span>
         {b.read_only
           ? "Your free trial has ended. You can still view and export everything; choose a plan to carry on."
-          : `Free trial: ${left === 0 ? "ends today" : `${left} day${left === 1 ? "" : "s"} left`}. You're trying everything in the Advanced plan.`}
+          : `Free trial: ${left === 0 ? "ends today" : `${left} day${left === 1 ? "" : "s"} left`}. You're trying the Advanced plan's features.`}
       </span>
       {" "}<Link to="/plans">See plans</Link>
     </div>

@@ -28,8 +28,8 @@ def texts(kind: str, tenant: Tenant, due: datetime | None, extra: dict) -> tuple
     name = tenant.name
     return {
         "TRIAL_ENDING": (f"{name}: free trial ends on {_day(due)}",
-                         f"Your free QuickQuotation trial for {name} ends on {_day(due)}. It includes everything in "
-                         "the Advanced plan. To keep working after that, open Plans and ask for the one you want."),
+                         f"Your free QuickQuotation trial for {name} ends on {_day(due)}. It includes the "
+                         "Advanced plan's features. To keep working after that, open Plans and ask for the one you want."),
         "TRIAL_ENDED": (f"{name}: free trial ended",
                         f"The free trial for {name} has ended, so it is read-only. You can still sign in, view and "
                         "export your records; open Plans to choose a plan. Your first payment restores access "

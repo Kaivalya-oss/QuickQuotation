@@ -70,10 +70,11 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
 # Subscription states in which the plan's grants apply. Otherwise the showroom gets CORE features and base limits.
 GOOD_STANDING = ("ACTIVE", "PAST_DUE", "GRACE")
 
-# Free trial (approved 2026-12-15): a new showroom gets the Advanced plan, limits included, whichever plan it is
-# down for, for 14 days from opening. If nothing has been paid by then it is read-only until the first payment.
+# Free trial (approved 2026-12-15): a new showroom gets the Advanced plan's features with the Basic plan's limits
+# (staff, messages), whichever plan it is down for, for 14 days from opening. If nothing has been paid by then it is read-only until the first payment.
 TRIAL_DAYS = 14
 TRIAL_PLAN = "ADVANCED"
+TRIAL_LIMITS_PLAN = "BASIC"
 
 
 def trial_end(opened_at: datetime) -> datetime:
@@ -138,10 +139,19 @@ def compute(tenant: Tenant, sub: Subscription | None, grants: dict[str, object])
 
 async def resolve(session: AsyncSession, tenant: Tenant) -> Entitlements:
     sub = (await session.execute(select(Subscription).where(Subscription.tenant_id == tenant.id))).scalar_one_or_none()
-    plan_code = TRIAL_PLAN if never_paid(sub) else sub.plan_code
+    if never_paid(sub):
+        limits = {k for k, f in CATALOGUE.items() if f.kind == Kind.LIMIT}
+        grants = {k: v for k, v in (await _grants(session, TRIAL_PLAN)).items() if k not in limits}
+        grants |= {k: v for k, v in (await _grants(session, TRIAL_LIMITS_PLAN)).items() if k in limits}
+    else:
+        grants = await _grants(session, sub.plan_code)
+    return compute(tenant, sub, grants)
+
+
+async def _grants(session: AsyncSession, plan_code: str) -> dict[str, object]:
     rows = await session.execute(select(PlanEntitlement.feature_key, PlanEntitlement.value)
                                  .where(PlanEntitlement.plan_code == plan_code))
-    return compute(tenant, sub, dict(rows.tuples().all()))
+    return dict(rows.tuples().all())
 
 
 async def cheapest_plan_with(session: AsyncSession, key: str) -> str | None:

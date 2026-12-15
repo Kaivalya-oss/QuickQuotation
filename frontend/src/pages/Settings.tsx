@@ -247,7 +247,7 @@ function Subscription() {
           {b?.read_only_from && <><dt>Read-only from</dt><dd className="warn-text">{day(b.read_only_from)}</dd></>}
           {b?.cancel_at_period_end && <><dt>Ending</dt><dd>At the end of the paid period</dd></>}
         </dl>
-        {b?.trial_ends_at && !b.read_only && <p className="muted">The free trial includes everything in the Advanced plan. After it, the showroom is read-only until the first payment.</p>}
+        {b?.trial_ends_at && !b.read_only && <p className="muted">The free trial includes the Advanced plan's features, with Basic's staff and message limits. After it, the showroom is read-only until the first payment.</p>}
         {b?.read_only && <p className="warn-text">The showroom is read-only. You can still view and export everything; paying restores full access straight away.</p>}
         <p className="muted small">Payments are recorded by QuickQuotation. <Link to="/plans">Compare or change plans</Link>.</p>
       </section>
