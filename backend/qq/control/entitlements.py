@@ -70,10 +70,10 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
 # Subscription states in which the plan's grants apply. Otherwise the showroom gets CORE features and base limits.
 GOOD_STANDING = ("ACTIVE", "PAST_DUE", "GRACE")
 
-# Free trial (approved 2026-12-15): a new showroom gets the Basic plan, whichever plan it is down for, for 14 days
-# from opening. If nothing has been paid by then it is read-only until the first payment.
+# Free trial (approved 2026-12-15): a new showroom gets the Advanced plan, limits included, whichever plan it is
+# down for, for 14 days from opening. If nothing has been paid by then it is read-only until the first payment.
 TRIAL_DAYS = 14
-TRIAL_PLAN = "BASIC"
+TRIAL_PLAN = "ADVANCED"
 
 
 def trial_end(opened_at: datetime) -> datetime:

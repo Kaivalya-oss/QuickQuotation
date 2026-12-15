@@ -39,7 +39,7 @@ export function PlanRequests() {
       <PageHeader title="Plan requests" />
       <section className="card">
         <p className="muted small">Owners ask here to change plan. Approving switches the plan straight away; record the
-          payment on the showroom's page. A showroom that has never paid keeps the Basic trial until its first payment.</p>
+          payment on the showroom's page. A showroom that has never paid stays on its Advanced trial, or read-only once that ends, until its first payment.</p>
         <div className="tabs" role="tablist">
           {STATUSES.map((s) => (
             <button key={s} type="button" role="tab" aria-selected={status === s} className={status === s ? "on" : ""}

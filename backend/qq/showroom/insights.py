@@ -4,8 +4,8 @@ Where the plan doesn't include one, the answer says so ("included": false) and n
 leads, managers then still get the count (and the Owner the quotation value), never which leads they are.
 
 A lead is QUIET when it is open, nothing has happened on it for `days`, and nothing is planned on it: no follow-up or
-test ride still to come. An overdue follow-up doesn't count as planned. The 2-day default is the PROPOSED value of
-ADR-12; people can look at 1 to 30 days.
+test ride still to come. An overdue follow-up doesn't count as planned. The 2-day default is the value of
+ADR-12, approved 2026-12-15; people can look at 1 to 30 days.
 
 Money follows reports.py: totals go to Owners only, and are quotation values, not revenue.
 """

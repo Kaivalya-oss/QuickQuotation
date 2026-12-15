@@ -43,8 +43,8 @@ function TrialNotice() {
     <div className={`card notice trial${b.read_only || left <= 3 ? " warn" : " success"}`} role="status">
       <span>
         {b.read_only
-          ? "Your free trial has ended. You can still view and export everything; your first payment restores full access."
-          : `Free trial: ${left === 0 ? "ends today" : `${left} day${left === 1 ? "" : "s"} left`}.`}
+          ? "Your free trial has ended. You can still view and export everything; choose a plan to carry on."
+          : `Free trial: ${left === 0 ? "ends today" : `${left} day${left === 1 ? "" : "s"} left`}. You're trying everything in the Advanced plan.`}
       </span>
       {" "}<Link to="/plans">See plans</Link>
     </div>

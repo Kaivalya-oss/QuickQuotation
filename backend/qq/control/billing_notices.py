@@ -28,11 +28,12 @@ def texts(kind: str, tenant: Tenant, due: datetime | None, extra: dict) -> tuple
     name = tenant.name
     return {
         "TRIAL_ENDING": (f"{name}: free trial ends on {_day(due)}",
-                         f"Your free QuickQuotation trial for {name} ends on {_day(due)}. To keep adding and changing "
-                         "records after that, contact QuickQuotation to start your subscription."),
+                         f"Your free QuickQuotation trial for {name} ends on {_day(due)}. It includes everything in "
+                         "the Advanced plan. To keep working after that, open Plans and ask for the one you want."),
         "TRIAL_ENDED": (f"{name}: free trial ended",
                         f"The free trial for {name} has ended, so it is read-only. You can still sign in, view and "
-                        "export your records; your first payment restores full access straight away."),
+                        "export your records; open Plans to choose a plan. Your first payment restores access "
+                        "straight away."),
         "PLAN_APPROVED": (f"{name}: your plan has been changed",
                           f"The plan you asked for is now set for {name}. Open Plans to see what it includes."),
         "PLAN_REJECTED": (f"{name}: your plan request was declined",
@@ -119,7 +120,7 @@ async def _deliver(control: AsyncSession, tenant: Tenant, kind: str, period_end:
         async with await session_for(tenant.id) as db:
             for membership_id, _ in owners:
                 await push(db, recipient=membership_id, type_=f"BILLING_{kind}", title=title, body=body,
-                           link="/plans" if kind.startswith("PLAN_") else "/settings/subscription",
+                           link="/plans" if kind.startswith(("PLAN_", "TRIAL_")) else "/settings/subscription",
                            dedupe_key=f"billing:{kind}:{period_end.isoformat()}")
             await db.commit()
     for _, email in owners:

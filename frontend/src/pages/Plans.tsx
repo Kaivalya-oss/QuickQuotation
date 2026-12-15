@@ -40,7 +40,8 @@ export function Plans() {
       <PageHeader title="Plans" />
       {d.trial_ends_at && (
         <p className="muted">{new Date(d.trial_ends_at) > new Date() ? "Your free trial runs until" : "Your free trial ended on"}{" "}
-          {day(d.trial_ends_at)} and includes the Basic plan. Extras start with your first payment.</p>
+          {day(d.trial_ends_at)}{new Date(d.trial_ends_at) > new Date() ? " and includes everything in the Advanced plan." : "."}{" "}
+          Choose the plan you want to carry on with. It starts with your first payment.</p>
       )}
       {pending && (
         <div className="card notice success trial" role="status">

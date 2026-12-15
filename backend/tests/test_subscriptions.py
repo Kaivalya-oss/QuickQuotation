@@ -268,17 +268,17 @@ async def test_no_trial_notices_after_paying(admin, showroom):
     assert await owner_notices(showroom, s) == []
 
 
-async def test_trial_gives_the_basic_plan_whatever_plan_is_chosen(admin, showroom):
+async def test_trial_gives_the_advanced_plan_whatever_plan_is_chosen(admin, showroom):
     s = await team(admin, showroom)  # no plan chosen at all
     assert (await showroom.get(SUB, headers=H(s.owner))).json()["data"]["billing"]["trial_days_left"] == 14
     from scripts.seed_plans import seed
 
     await seed()
-    s.plan = await plan(admin, s.tok, {"pdf.advanced_branding": True, "team.max_staff": 50})
+    s.plan = await plan(admin, s.tok, {"team.max_staff": 7})
     await admin.put(f"{A}/showrooms/{s.tenant['id']}/subscription", headers=H(s.tok), json={"plan_code": s.plan})
     ent = (await showroom.get("/api/v1/showroom/entitlements", headers=H(s.owner))).json()["data"]
     assert ent["features"]["comm.email"] is True and ent["limits"]["comm.email_monthly_messages"] > 0
-    assert ent["features"]["pdf.advanced_branding"] is False and ent["limits"]["team.max_staff"] == 5
+    assert ent["features"]["analytics.conversion_funnel"] is True and ent["limits"]["team.max_staff"] == 20
     await set_trial_end(s, datetime.now(timezone.utc) - timedelta(minutes=1))
     ent = (await showroom.get("/api/v1/showroom/entitlements", headers=H(s.owner))).json()["data"]
-    assert ent["features"]["comm.email"] is False and ent["standing"] == "READ_ONLY"
+    assert ent["features"]["analytics.conversion_funnel"] is False and ent["standing"] == "READ_ONLY"
