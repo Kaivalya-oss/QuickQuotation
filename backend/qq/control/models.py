@@ -70,6 +70,15 @@ class UserSpentToken(ControlBase):
                                                   index=True)
 
 
+class PasswordReset(ControlBase):
+    """An open password reset link (showroom/password_reset.py). Deleted once used; only the token's hash is kept."""
+    __tablename__ = "password_resets"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False,
+                                               index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PlatformAdmin(ControlBase):
     """Exactly one row, enforced by the unique, always-true singleton_guard."""
     __tablename__ = "platform_admin"

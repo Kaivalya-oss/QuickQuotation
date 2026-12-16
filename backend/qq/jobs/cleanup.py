@@ -4,7 +4,7 @@
     python -m qq.jobs.cleanup --once     # one pass
 
 Ended or expired sessions are kept for 30 days (to investigate a problem), then deleted with their spent tokens.
-Failed sign-in counters go a day after the last failure, unless still locked.
+Failed sign-in counters go a day after the last failure, unless still locked. Expired password reset links go.
 Quotation PDFs of deleted customers that couldn't be deleted at the time are deleted here.
 """
 import argparse
@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import delete, or_, select
 
 from qq.control.db import control_sessionmaker
-from qq.control.models import AdminSession, LoginThrottle, TenantDatabase, UserSession
+from qq.control.models import AdminSession, LoginThrottle, PasswordReset, TenantDatabase, UserSession
 from qq.security import now
 from qq.showroom.customer_deletion import finish_files
 from qq.showroom.tenant_db import session_for
@@ -34,6 +34,7 @@ async def run_once() -> int:
         deleted += (await session.execute(delete(LoginThrottle).where(
             LoginThrottle.updated_at < now() - KEEP_COUNTERS,
             or_(LoginThrottle.locked_until.is_(None), LoginThrottle.locked_until < now())))).rowcount
+        deleted += (await session.execute(delete(PasswordReset).where(PasswordReset.expires_at < now()))).rowcount
         await session.commit()
         tenants = (await session.execute(select(TenantDatabase.tenant_id).where(
             TenantDatabase.state == "READY"))).scalars().all()

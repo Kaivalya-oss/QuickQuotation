@@ -21,7 +21,7 @@ async def ensure_not_locked(session: AsyncSession, keys: list[str]) -> None:
     for row in rows:
         if row.locked_until and row.locked_until > current:
             retry = int((row.locked_until - current).total_seconds()) + 1
-            raise AppError("RATE_LIMITED", "Too many failed attempts. Try again later.", 429,
+            raise AppError("RATE_LIMITED", "Too many attempts. Try again in a few minutes.", 429,
                            headers={"Retry-After": str(retry)})
 
 

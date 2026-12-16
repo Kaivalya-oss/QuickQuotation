@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     admin_refresh_token_ttl: int = Field(12 * 3600, alias="ADMIN_REFRESH_TOKEN_TTL_SECONDS")
     mfa_challenge_ttl: int = Field(300, alias="MFA_CHALLENGE_TTL_SECONDS")
     invitation_ttl_hours: int = Field(72, alias="INVITATION_TTL_HOURS")
+    password_reset_ttl_minutes: int = Field(60, alias="PASSWORD_RESET_TTL_MINUTES")
     expose_invitation_token: bool = Field(False, alias="EXPOSE_INVITATION_TOKEN_IN_RESPONSE")
 
     # Sign-in throttling
