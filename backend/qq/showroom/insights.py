@@ -46,6 +46,8 @@ STAGES = ("NEW", "CONTACTED", "TEST_RIDE", "BOOKED")
 # How soon a new lead was first contacted: upper limits, then "LATER".
 SPEEDS = (("HOUR", timedelta(hours=1)), ("DAY", timedelta(days=1)), ("THREE_DAYS", timedelta(days=3)))
 LED_ON_WITHIN = timedelta(days=7)
+# Who is told about an ignored lead, after how many days (jobs/escalation.py). Approved 2026-12-16.
+ESCALATION_DAYS = (("HEAD_OF_SALES", 2), ("OWNER", 4))
 
 
 async def _locked(ctx: Ctx, feature: str) -> dict:
@@ -91,6 +93,8 @@ async def quiet_leads(days: int = Query(QUIET_DAYS, ge=1, le=30), ctx: Ctx = Dep
         data = {**await _locked(ctx, "leads.inactivity_detection"), "days": days}
         if not ctx.is_manager:
             return ok(data)
+    if ctx.is_manager and ctx.plan.allows("leads.auto_escalation"):
+        data["escalation_days"] = dict(ESCALATION_DAYS)
     scope = leads_in_scope(ctx, select(Lead).where(*quiet_where(at, days)))
     data["count"] = (await ctx.db.execute(select(func.count()).select_from(scope.subquery()))).scalar_one()
     if ctx.role == OWNER:

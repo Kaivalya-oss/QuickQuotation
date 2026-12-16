@@ -55,7 +55,7 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("reminders.customer", Kind.RESTRICTED, "Automatic email reminders to customers"),
     Feature("leads.inactivity_detection", Kind.RESTRICTED, "Leads gone quiet, with daily alerts"),
     Feature("reports.unattended_leads", Kind.RESTRICTED, "Unattended leads by salesperson"),
-    Feature("leads.auto_escalation", Kind.RESTRICTED, "Automatic lead escalation", available=False),
+    Feature("leads.auto_escalation", Kind.RESTRICTED, "Ignored leads reported to the Head of Sales, then the Owner"),
     Feature("analytics.performance_comparison", Kind.RESTRICTED, "Team performance comparison"),
     Feature("analytics.conversion_funnel", Kind.RESTRICTED, "Conversion funnel analytics"),
     Feature("analytics.response_time", Kind.RESTRICTED, "Response-time tracking"),

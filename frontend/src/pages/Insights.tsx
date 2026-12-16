@@ -15,6 +15,7 @@ export interface QuietLeads {
   count?: number;
   open_quotation_value?: string;
   open_quotations?: number;
+  escalation_days?: { HEAD_OF_SALES: number; OWNER: number };
   leads?: { id: string; customer: { name: string; phone: string }; status: string; assigned_to: string | null; days_quiet: number }[];
   by_person?: { membership_id: string | null; name: string | null; quiet: number; never_contacted: number; longest_days: number }[];
 }
@@ -131,6 +132,8 @@ function QuietSection() {
           </select>
         </label>
       </div>
+      {d?.escalation_days && <p className="muted small">If nobody acts on a quiet lead, the Head of Sales is told after{" "}
+        {days(d.escalation_days.HEAD_OF_SALES)} and the Owner after {days(d.escalation_days.OWNER)}. The lead stays with the same person.</p>}
       <ErrorText error={q.error} />
       {!d ? <p className="muted">{q.isLoading ? "Loading…" : ""}</p> : !d.included ? (
         <Upsell plan={d.unlocked_by}>

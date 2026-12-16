@@ -167,7 +167,7 @@ async def test_funnel_and_team_comparison(admin, showroom):
 async def test_owner_asks_for_a_plan_and_the_admin_decides(admin, showroom):
     s = await team(admin, showroom)
     basic = await on_plan(admin, s, {}, price="1500.00")
-    better = await plan(admin, s.tok, {**QUIET, "leads.auto_escalation": True}, price="1850.00")
+    better = await plan(admin, s.tok, {**QUIET, "pdf.custom_template": True}, price="1850.00")
     view = await data(showroom, P, s.owner)
     assert view["current_plan"] == basic and view["paid"] and view["request"] is None
     offered = {p["code"]: p for p in view["plans"]}
@@ -175,7 +175,7 @@ async def test_owner_asks_for_a_plan_and_the_admin_decides(admin, showroom):
     assert offered[basic]["values"]["leads.inactivity_detection"] is False
     assert offered[basic]["values"]["quotations.core"] is True
     # Promised but unbuilt features are marked, so nobody is sold something that isn't there.
-    assert {f["key"] for f in view["features"] if not f["available"]} >= {"leads.auto_escalation"}
+    assert {f["key"] for f in view["features"] if not f["available"]} >= {"pdf.custom_template"}
     assert (await showroom.get(P, headers=H(s.head["tok"]))).status_code == 403
 
     ask = f"{P}/requests"

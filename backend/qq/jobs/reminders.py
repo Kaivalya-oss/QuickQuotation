@@ -15,6 +15,8 @@ when set, SCHEDULED follow-ups that many hours overdue are marked MISSED by the 
 Where the plan includes leads.inactivity_detection, each person is told once a day, from QUIET_DIGEST_HOUR (IST,
 default 9), how many of their leads have gone quiet; managers get the whole showroom's number.
 
+Where it includes leads.auto_escalation, ignored leads are reported to managers (jobs/escalation.py).
+
 It also queues the automatic emails to customers (messaging/reminders.py); the messaging job sends them.
 """
 import argparse
@@ -31,6 +33,8 @@ from sqlalchemy import select
 from qq.control.db import control_sessionmaker
 from qq.control.entitlements import resolve
 from qq.control.models import Tenant, TenantDatabase, TenantMembership
+from qq.jobs.escalation import FEATURE as ESCALATION
+from qq.jobs.escalation import escalate
 from qq.messaging import reminders
 from qq.messaging.policy import FEATURE_KEYS, LIMIT_KEYS
 from qq.security import now
@@ -65,8 +69,10 @@ class Showroom:
     tenant_id: uuid.UUID
     active: set[uuid.UUID]
     managers: set[uuid.UUID]
+    by_role: dict[str, set[uuid.UUID]]
     former: dict[uuid.UUID, str]  # inactive membership id -> deactivation stamp
     quiet_alerts: bool
+    escalation: bool
     reminder_emails: int  # monthly email allowance, or 0 when the plan has no reminders to customers
 
 
@@ -86,9 +92,12 @@ async def _eligible_showrooms() -> list[Showroom]:
                 tenant_id=tenant.id,
                 active={m.id for m in members if m.status == "ACTIVE"},
                 managers={m.id for m in members if m.status == "ACTIVE" and m.role in ("OWNER", "HEAD_OF_SALES")},
+                by_role={role: {m.id for m in members if m.status == "ACTIVE" and m.role == role}
+                         for role in ("OWNER", "HEAD_OF_SALES")},
                 former={m.id: (m.deactivated_at.isoformat() if m.deactivated_at else "unknown")
                         for m in members if m.status != "ACTIVE"},
                 quiet_alerts=plan.allows("leads.inactivity_detection"),
+                escalation=plan.allows(ESCALATION),
                 reminder_emails=plan.limit(LIMIT_KEYS["EMAIL"])
                 if plan.allows(reminders.FEATURE) and plan.allows(FEATURE_KEYS["EMAIL"]) else 0))
     return out
@@ -115,11 +124,15 @@ async def release_former_members_work(db, room: Showroom) -> int:
     return released
 
 
+def _india(at):
+    return at + timedelta(hours=5, minutes=30)
+
+
 async def quiet_lead_alerts(db, room: Showroom, cfg: ReminderSettings) -> int:
     from qq.showroom.insights import QUIET_DAYS, quiet_by_assignee
 
     current = now()
-    india = current + timedelta(hours=5, minutes=30)
+    india = _india(current)
     if not room.quiet_alerts or india.hour < cfg.quiet_digest_hour:
         return 0
     counts = await quiet_by_assignee(db, current)
@@ -143,6 +156,8 @@ async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, i
     async with await session_for(tenant_id) as db:
         released = await release_former_members_work(db, room)
         created += await quiet_lead_alerts(db, room, cfg)
+        if room.escalation and _india(current).hour >= cfg.quiet_digest_hour:
+            created += await escalate(db, room.by_role)
         upcoming = (await db.execute(select(FollowUp).where(
             FollowUp.status == "SCHEDULED", FollowUp.scheduled_at >= current, FollowUp.scheduled_at <= horizon)))\
             .scalars().all()
