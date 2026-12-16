@@ -62,9 +62,10 @@ def _base(title: str, process: str) -> FastAPI:
 
 def create_showroom_app() -> FastAPI:
     app = _base("QuickQuotation API", "api")
-    from qq.showroom import team
+    from qq.showroom import password_reset, team
 
     app.include_router(showroom_auth.router, prefix="/api/v1/showroom")
+    app.include_router(password_reset.router, prefix="/api/v1/showroom")
     app.include_router(team.router, prefix="/api/v1/showroom")
     from qq.showroom import branding, customer_reminders, legal, plans
 

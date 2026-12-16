@@ -19,6 +19,7 @@ _AUDIT_WRITE = "I S(id,created_at)"  # append only; the columns the database fil
 GRANTS: dict[str, dict[str, str]] = {
     "qq_api": {
         "user_accounts": "S I U", "user_sessions": "S I U", "user_spent_tokens": "S I", "login_throttle": "S I U D",
+        "password_resets": "S I D",
         "tenants": "S U", "tenant_memberships": "S I U", "tenant_databases": "S",
         "plans": "S", "plan_entitlements": "S", "subscriptions": "S", "subscription_payments": "S",
         "tenant_legal_identity": "S", "legal_identity_change_requests": "S I U", "plan_change_requests": "S I U",
@@ -37,6 +38,7 @@ GRANTS: dict[str, dict[str, str]] = {
     "qq_jobs": {
         "user_accounts": "S(id,email,full_name,status)", "user_sessions": "S(id,expires_at,revoked_at) D",
         "admin_sessions": "S(id,expires_at,revoked_at) D", "login_throttle": "S D",
+        "password_resets": "S(expires_at) D",
         "tenants": "S", "tenant_memberships": "S", "tenant_databases": "S", "plans": "S", "plan_entitlements": "S",
         "subscriptions": "S U", "subscription_events": "S I", "subscription_notices": "S I U",
         "tenant_message_usage": "S I U", "platform_audit_log": _AUDIT_WRITE,

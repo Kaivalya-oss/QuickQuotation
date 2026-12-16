@@ -5,6 +5,7 @@
 #   configure        asks for the settings and makes the passwords (run again to change a setting)
 #   deploy           builds and starts this version; also installs an update (it backs up first)
 #   create-admin     creates your Platform Admin sign-in
+#   reset-admin-password  if you forget the admin password
 #   reset-admin-mfa  if you lose your phone and the recovery codes
 #   status           is everything running, and when was the last backup?
 #   logs [service]   recent messages
@@ -235,6 +236,7 @@ case "$cmd" in
   create-admin)
     need_config; read -rp "Your email: " email
     dc run --rm console python -m scripts.platform_admin create --email "$email" ;;
+  reset-admin-password) need_config; dc run --rm console python -m scripts.platform_admin reset-password ;;
   reset-admin-mfa) need_config; dc run --rm console python -m scripts.platform_admin reset-mfa ;;
   logs) need_config; dc logs --tail 100 "$@" ;;
   backup) need_config; backup_tool now manual ;;
@@ -242,5 +244,5 @@ case "$cmd" in
   test-backup) need_config; backup_tool test ;;
   stop) need_config; dc stop ;;
   start) need_config; start_all ;;
-  *) sed -n '2,20p' "$HERE/server.sh" ;;
+  *) awk 'NR > 1 { if (!/^#/) exit; print }' "$HERE/server.sh" ;;
 esac

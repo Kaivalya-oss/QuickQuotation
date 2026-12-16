@@ -30,17 +30,38 @@ async def create_platform_admin(session: AsyncSession, email: str, password: str
     return admin
 
 
-async def reset_platform_admin_mfa(session: AsyncSession) -> None:
-    """Emergency recovery after losing both the authenticator and the recovery codes: clears MFA and sign-in
-    locks and ends every admin session. The next sign-in enrols MFA again."""
+async def _the_admin(session: AsyncSession) -> PlatformAdmin:
     admin = (await session.execute(select(PlatformAdmin))).scalar_one_or_none()
     if admin is None:
         raise BootstrapError("No Platform Admin exists.")
-    admin.mfa_enabled, admin.mfa_secret_encrypted = False, None
-    admin.mfa_last_used_step, admin.recovery_code_hashes = None, None
+    return admin
+
+
+async def _end_sessions(session: AsyncSession, reason: str) -> None:
     for row in (await session.execute(select(AdminSession).where(AdminSession.revoked_at.is_(None)))).scalars():
-        row.revoked_at, row.revoked_reason = now(), "MFA_RESET"
+        row.revoked_at, row.revoked_reason = now(), reason
     for row in (await session.execute(select(LoginThrottle).where(LoginThrottle.key.like("admin%")))).scalars():
         await session.delete(row)
+
+
+async def reset_platform_admin_password(session: AsyncSession, password: str) -> str:
+    """After a forgotten password: sets a new one and ends every admin session. Two-step verification stays as it
+    is. Returns the admin's email, which may have been forgotten too."""
+    admin = await _the_admin(session)
+    await check_new_password(password)
+    admin.password_hash = hash_password(password)
+    await _end_sessions(session, "PASSWORD_RESET")
+    audit(session, actor_type="SYSTEM", action="ADMIN_PASSWORD_RESET", target_type="platform_admin", target_id=admin.id)
+    await session.commit()
+    return admin.email
+
+
+async def reset_platform_admin_mfa(session: AsyncSession) -> None:
+    """Emergency recovery after losing both the authenticator and the recovery codes: clears MFA and sign-in
+    locks and ends every admin session. The next sign-in enrols MFA again."""
+    admin = await _the_admin(session)
+    admin.mfa_enabled, admin.mfa_secret_encrypted = False, None
+    admin.mfa_last_used_step, admin.recovery_code_hashes = None, None
+    await _end_sessions(session, "MFA_RESET")
     audit(session, actor_type="SYSTEM", action="ADMIN_MFA_RESET", target_type="platform_admin", target_id=admin.id)
     await session.commit()

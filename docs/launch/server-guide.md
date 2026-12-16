@@ -97,6 +97,8 @@ Then open `https://admin.example.in`, sign in, set up two-step verification and 
 | See what went wrong | `sudo qq logs` or `sudo qq logs api` |
 | Back up now | `sudo qq backup` |
 | Go back to an earlier backup | `sudo qq backups`, then `sudo qq restore ID` |
+| Get back in after forgetting the admin password | `sudo qq reset-admin-password` |
+| Get back in after losing your phone and recovery codes | `sudo qq reset-admin-mfa` |
 | Install a new version | step 4 without `prepare` (first run `rm -rf ~/quickquotation`), then `sudo qq deploy` |
 
 Backups run every 6 hours and are kept for 30 days. Once a week the latest one is read back as a test. If a backup or

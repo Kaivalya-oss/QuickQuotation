@@ -97,6 +97,22 @@ def showroom_closed_mail(to: str, showroom: str, deletes_on: date) -> Mail:
         "QuickQuotation"))
 
 
+def password_reset_mail(to: str, token: str) -> Mail:
+    s = mail_settings()
+    return Mail(to=to, subject="Reset your QuickQuotation password", text=(
+        "Someone asked to reset the password for your QuickQuotation account.\n\n"
+        f"Choose a new password here:\n{s.app_base_url}/reset-password?token={token}\n\n"
+        f"The link works once and expires in {get_settings().password_reset_ttl_minutes} minutes. If it wasn't you, "
+        "ignore this email: your password stays as it is."))
+
+
+def password_changed_mail(to: str) -> Mail:
+    return Mail(to=to, subject="Your QuickQuotation password was changed", text=(
+        "The password for your QuickQuotation account was just changed, and you were signed out everywhere.\n\n"
+        f"If it wasn't you, reset it straight away here:\n{mail_settings().app_base_url}/forgot-password\n\n"
+        "Check too that nobody else can open your email."))
+
+
 def invitation_mail(to: str, showroom: str, role: str, token: str) -> Mail:
     link = f"{mail_settings().app_base_url}/showroom/invite?token={token}"
     role_name = {"OWNER": "Owner", "HEAD_OF_SALES": "Head of Sales", "SALESPERSON": "Salesperson"}[role]

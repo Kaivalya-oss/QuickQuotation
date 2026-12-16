@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api, type Tokens } from "../api/client";
 import { useAuth, type Session } from "../auth/AuthContext";
-import { ThemeSwitch } from "../components/theme";
+import { AuthShell as Shell } from "../components/AuthShell";
 
 /** Where an invitation email's link lands: set a password (or use an existing account's) and join the showroom. */
 export function AcceptInvitation() {
@@ -101,19 +101,9 @@ export function AcceptInvitation() {
         <button type="button" className="link" onClick={() => { setExisting(!existing); setError(null); }}>
           {existing ? "I'm new to QuickQuotation" : "I already have a QuickQuotation account"}
         </button>
+        {existing && <p className="muted small"><a href="/forgot-password" target="_blank" rel="noreferrer">Forgot your password?</a> Set
+          a new one, then come back to this page.</p>}
       </form>
     </Shell>
-  );
-}
-
-function Shell({ children }: { children: ReactNode }) {
-  return (
-    <main className="auth-page">
-      <div className="auth-theme"><ThemeSwitch compact /></div>
-      <div className="card auth-card">
-        <h1 className="brand">QuickQuotation</h1>
-        {children}
-      </div>
-    </main>
   );
 }
