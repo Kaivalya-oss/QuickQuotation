@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import delete, or_, select
 
 from qq.control.db import control_sessionmaker
-from qq.control.models import AdminSession, LoginThrottle, TenantDatabase, UserSession
+from qq.control.models import AdminSession, LoginThrottle, PasswordResetToken, TenantDatabase, UserSession
 from qq.security import now
 from qq.showroom.customer_deletion import finish_files
 from qq.showroom.tenant_db import session_for
@@ -23,14 +23,20 @@ from qq.showroom.tenant_db import session_for
 log = logging.getLogger("qq.jobs.cleanup")
 KEEP_SESSIONS = timedelta(days=30)
 KEEP_COUNTERS = timedelta(days=1)
+KEEP_RESET_TOKENS = timedelta(days=30)
 
 
 async def run_once() -> int:
     old, deleted = now() - KEEP_SESSIONS, 0
+    reset_old = now() - KEEP_RESET_TOKENS
     async with control_sessionmaker()() as session:
         for model in (UserSession, AdminSession):
             deleted += (await session.execute(delete(model).where(
                 or_(model.expires_at < old, model.revoked_at < old)))).rowcount
+        deleted += (await session.execute(delete(PasswordResetToken).where(
+            or_(PasswordResetToken.expires_at < reset_old,
+                PasswordResetToken.used_at < reset_old,
+                PasswordResetToken.revoked_at < reset_old)))).rowcount
         deleted += (await session.execute(delete(LoginThrottle).where(
             LoginThrottle.updated_at < now() - KEEP_COUNTERS,
             or_(LoginThrottle.locked_until.is_(None), LoginThrottle.locked_until < now())))).rowcount

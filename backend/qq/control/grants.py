@@ -23,6 +23,7 @@ GRANTS: dict[str, dict[str, str]] = {
         "plans": "S", "plan_entitlements": "S", "subscriptions": "S", "subscription_payments": "S",
         "tenant_legal_identity": "S", "legal_identity_change_requests": "S I U", "plan_change_requests": "S I U",
         "tenant_message_usage": "S I U",
+        "password_reset_tokens": "S I U",
         "platform_audit_log": _AUDIT_WRITE,
     },
     "qq_admin": {
@@ -39,7 +40,8 @@ GRANTS: dict[str, dict[str, str]] = {
         "admin_sessions": "S(id,expires_at,revoked_at) D", "login_throttle": "S D",
         "tenants": "S", "tenant_memberships": "S", "tenant_databases": "S", "plans": "S", "plan_entitlements": "S",
         "subscriptions": "S U", "subscription_events": "S I", "subscription_notices": "S I U",
-        "tenant_message_usage": "S I U", "platform_audit_log": _AUDIT_WRITE,
+        "tenant_message_usage": "S I U", "password_reset_tokens": "S(id,expires_at,used_at,revoked_at) D",
+        "platform_audit_log": _AUDIT_WRITE,
     },
     "qq_provisioning": {
         "tenants": "S U", "tenant_databases": "S U", "platform_audit_log": _AUDIT_WRITE,

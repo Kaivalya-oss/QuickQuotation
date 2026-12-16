@@ -5,7 +5,7 @@ locks the targeted account. "ip:" keys allow MAX_FAILED_LOGINS_PER_ADDRESS: that
 accounts, without one person's typing mistakes locking out colleagues behind the same address."""
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +38,34 @@ async def record_failure(session: AsyncSession, keys: list[str]) -> None:
             row.locked_until = now() + timedelta(minutes=s.lockout_minutes)
             row.failures = 0
     await session.commit()
+
+
+async def check_and_hit_window(session: AsyncSession, key: str, *, limit: int, window: timedelta) -> None:
+    """Atomically increment a time-windowed counter; raise 429 once limit is exceeded within window."""
+    current = now()
+    cutoff = current - window
+    expired = (LoginThrottle.window_started_at.is_(None)) | (LoginThrottle.window_started_at <= cutoff)
+    stmt = insert(LoginThrottle).values(
+        key=key, failures=1, locked_until=None, window_started_at=current, updated_at=current,
+    ).on_conflict_do_update(
+        index_elements=[LoginThrottle.key],
+        set_={
+            "failures": case((expired, 1), else_=func.least(LoginThrottle.failures + 1, limit + 1)),
+            "window_started_at": case((expired, current), else_=LoginThrottle.window_started_at),
+            "locked_until": case(
+                (expired, None),
+                (LoginThrottle.failures >= limit, LoginThrottle.window_started_at + window),
+                else_=None,
+            ),
+            "updated_at": current,
+        },
+    ).returning(LoginThrottle.failures, LoginThrottle.window_started_at)
+    failures, started_at = (await session.execute(stmt)).one()
+    if failures > limit:
+        window_end = (started_at or current) + window
+        retry = max(1, int((window_end - current).total_seconds()) + 1)
+        raise AppError("RATE_LIMITED", "Too many password reset attempts. Try again later.", 429,
+                       headers={"Retry-After": str(retry)})
 
 
 async def clear(session: AsyncSession, keys: list[str]) -> None:

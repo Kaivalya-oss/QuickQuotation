@@ -62,6 +62,30 @@ async def send(mail: Mail) -> None:
     await asyncio.to_thread(_smtp_send, cfg, mail)
 
 
+async def send_with_retry(mail: Mail, *, attempts: int = 3, delay_seconds: float = 0.5) -> None:
+    """Bounded retry wrapper for transient SMTP/network errors.
+
+    Password-reset emails cannot be deferred to an ordinary durable DB queue because raw
+    tokens are never stored at rest; if every attempt fails, callers must revoke the token.
+    Never logs token, URL, or recipient existence.
+    """
+    is_test = get_settings().app_env == "test"
+    last_exc: Exception | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            await send(mail)
+            return
+        except (OSError, smtplib.SMTPException) as exc:
+            last_exc = exc
+            if attempt + 1 >= max(1, attempts):
+                break
+            if not is_test and delay_seconds > 0:
+                await asyncio.sleep(delay_seconds * (2 ** attempt))
+    log.warning("Email delivery failed after %d attempt(s): %s", max(1, attempts), type(last_exc).__name__)
+    assert last_exc is not None
+    raise last_exc
+
+
 async def try_send(mail: Mail) -> bool:
     """For email about something already saved: if it can't be sent, the caller says so instead of reporting that the
     whole request failed (which would get it repeated)."""
@@ -105,3 +129,18 @@ def invitation_mail(to: str, showroom: str, role: str, token: str) -> Mail:
         f"You've been invited to join {showroom} on QuickQuotation as {role_name}.\n\n"
         f"Accept the invitation and set your password here:\n{link}\n\n"
         f"The link works once and expires in {hours} hours. If you weren't expecting this, ignore this email."))
+
+
+def password_reset_mail(to: str, full_name: str | None, token: str) -> Mail:
+    link = f"{mail_settings().app_base_url.rstrip('/')}/reset-password?token={token}"
+    greeting = f"Hi {full_name}," if full_name else "Hi,"
+    return Mail(
+        to=to,
+        subject="Reset your QuickQuotation password",
+        text=(
+            f"{greeting}\n\n"
+            "We received a request to reset your QuickQuotation password.\n\n"
+            f"Reset your password here:\n{link}\n\n"
+            "This link works once and expires in 60 minutes. If you didn't request a password reset, ignore this email."
+        ),
+    )

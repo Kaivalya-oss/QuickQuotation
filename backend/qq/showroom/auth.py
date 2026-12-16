@@ -1,18 +1,22 @@
 """Showroom sign-in, refresh-token rotation, sign-out and showroom selection."""
+import smtplib
 import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qq import mail
 from qq.control import throttle
+from qq.control.audit import audit
 from qq.control.db import control_session
-from qq.control.models import Tenant, TenantMembership, UserAccount, UserSession, UserSpentToken
+from qq.control.models import PasswordResetToken, Tenant, TenantMembership, UserAccount, UserSession, UserSpentToken
 from qq.errors import AppError, forbidden, ok, unauthorized
-from qq.security import (REFRESH_GRACE, SHOWROOM_AUDIENCE, issue_jwt, new_token, next_refresh_token, now, sha256,
-                         verify_password)
+from qq.passwords import check_new_password
+from qq.security import (REFRESH_GRACE, SHOWROOM_AUDIENCE, hash_password, issue_jwt, new_token, next_refresh_token,
+                         now, sha256, verify_password)
 from qq.settings import get_settings
 from qq.showroom.context import Caller, current_caller
 
@@ -21,6 +25,12 @@ router = APIRouter(tags=["showroom-auth"])
 _ENDED = "Your session has ended. Please sign in again."
 # A member can enter (and see in their list) a showroom in any of these states.
 _ENTERABLE = ("AWAITING_OWNER", "ACTIVE", "PROVISIONING")
+_RESET_TTL = timedelta(minutes=60)
+_RESET_WINDOW = timedelta(minutes=15)
+_RESET_ACCOUNT_LIMIT = 5
+_RESET_IP_LIMIT = 25
+_RESET_REDEEM_IP_LIMIT = 20
+_FORGOT_MESSAGE = "If an account with that email is registered, we have sent password reset instructions."
 
 
 class LoginIn(BaseModel):
@@ -34,6 +44,15 @@ class RefreshIn(BaseModel):
 
 class SelectIn(BaseModel):
     tenant_id: uuid.UUID
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    new_password: str = Field(min_length=1, max_length=256)
 
 
 async def memberships_of(session: AsyncSession, user_id) -> list[tuple[TenantMembership, Tenant]]:
@@ -176,3 +195,114 @@ async def select_tenant(body: SelectIn, request: Request, caller: Caller = Depen
     data = await open_session(session, user, request, tenant_id=body.tenant_id)
     await session.commit()
     return ok(data)
+
+
+@router.post("/auth/forgot-password")
+async def forgot_password(body: ForgotPasswordIn, request: Request, response: Response,
+                          session: AsyncSession = Depends(control_session)):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    email = body.email.lower()
+    ip = request.client.host if request.client else "-"
+    try:
+        # Enforce per-account cap before per-IP cap so one user cannot exhaust a shared showroom IP budget.
+        await throttle.check_and_hit_window(session, f"pwdreset:acct:{email}",
+                                            limit=_RESET_ACCOUNT_LIMIT, window=_RESET_WINDOW)
+        await throttle.check_and_hit_window(session, f"pwdreset:ip:{ip}",
+                                            limit=_RESET_IP_LIMIT, window=_RESET_WINDOW)
+    except AppError:
+        await session.commit()
+        raise
+    await session.commit()
+
+    user = (await session.execute(select(UserAccount).where(UserAccount.email == email)
+                                  .with_for_update())).scalar_one_or_none()
+    if user is None or user.status != "ACTIVE" or not await memberships_of(session, user.id):
+        return ok({"message": _FORGOT_MESSAGE})
+
+    at = now()
+    await session.execute(update(PasswordResetToken).where(
+        PasswordResetToken.user_id == user.id,
+        PasswordResetToken.used_at.is_(None),
+        PasswordResetToken.revoked_at.is_(None),
+    ).values(revoked_at=at))
+    raw_token = new_token("pwr_")
+    row = PasswordResetToken(
+        user_id=user.id,
+        token_hash=sha256(raw_token),
+        expires_at=at + _RESET_TTL,
+        requested_ip=request.client.host if request.client else None,
+        created_at=at,
+    )
+    session.add(row)
+    await session.flush()
+    token_id, recipient_email, recipient_name = row.id, user.email, user.full_name
+    await session.commit()
+
+    try:
+        await mail.send_with_retry(mail.password_reset_mail(recipient_email, recipient_name, raw_token))
+    except (OSError, smtplib.SMTPException):
+        await session.execute(update(PasswordResetToken).where(
+            PasswordResetToken.id == token_id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.revoked_at.is_(None),
+        ).values(revoked_at=now()))
+        await session.commit()
+    return ok({"message": _FORGOT_MESSAGE})
+
+
+@router.post("/auth/reset-password")
+async def reset_password(body: ResetPasswordIn, request: Request, response: Response,
+                         session: AsyncSession = Depends(control_session)):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    ip = request.client.host if request.client else "-"
+    try:
+        await throttle.check_and_hit_window(session, f"pwdreset-redeem:ip:{ip}",
+                                            limit=_RESET_REDEEM_IP_LIMIT, window=_RESET_WINDOW)
+    except AppError:
+        await session.commit()
+        raise
+    await session.commit()
+
+    token_row = (await session.execute(
+        select(PasswordResetToken)
+        .where(PasswordResetToken.token_hash == sha256(body.token))
+        .with_for_update()
+    )).scalar_one_or_none()
+    at = now()
+    if (
+        token_row is None
+        or token_row.used_at is not None
+        or token_row.revoked_at is not None
+        or token_row.expires_at <= at
+    ):
+        raise AppError("RESET_TOKEN_INVALID", "This password reset link is invalid or has expired.", 400)
+
+    user = await session.get(UserAccount, token_row.user_id, with_for_update=True)
+    if user is None or user.status != "ACTIVE" or not await memberships_of(session, user.id):
+        raise AppError("RESET_TOKEN_INVALID", "This password reset link is invalid or has expired.", 400)
+
+    await check_new_password(body.new_password)
+
+    user.password_hash = hash_password(body.new_password)
+    token_row.used_at = at
+    token_row.used_ip = request.client.host if request.client else None
+    ended = await session.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=at, revoked_reason="PASSWORD_RESET")
+    )
+    audit(
+        session,
+        actor_type="USER",
+        actor_id=user.id,
+        action="PASSWORD_RESET",
+        target_type="user_account",
+        target_id=user.id,
+        summary="Showroom user reset password",
+        details={"sessions_ended": ended.rowcount},
+        ip=request.client.host if request.client else None,
+    )
+    await session.commit()
+    return ok({"reset": True})

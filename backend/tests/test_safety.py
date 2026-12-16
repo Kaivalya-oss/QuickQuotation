@@ -236,6 +236,9 @@ async def test_services_hold_only_their_own_database_rights():
         assert await _refused(role, "SELECT * FROM platform_admin")
     for role in ("qq_admin", "qq_jobs"):
         assert await _refused(role, "SELECT password_hash FROM user_accounts")
+    assert await _refused("qq_jobs", "SELECT token_hash FROM password_reset_tokens")
+    assert await _refused("qq_jobs", "UPDATE password_reset_tokens SET used_at = now()")
+    assert await _refused("qq_api", "DELETE FROM password_reset_tokens")
     assert await _refused("qq_api", "UPDATE subscriptions SET status = 'ACTIVE'")
 
 
