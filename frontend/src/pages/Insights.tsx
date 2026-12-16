@@ -56,7 +56,7 @@ const wait = (minutes: number | null) => {
   if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`;
   return days(Math.round(minutes / 1440));
 };
-const SPEED_LABEL: Record<string, string> = { HOUR: "Within an hour", DAY: "Within a day", THREE_DAYS: "Within 3 days", LATER: "Later", NONE: "Not contacted" };
+const SPEED_LABEL: Record<string, string> = { HOUR: "Within an hour", DAY: "1 to 24 hours", THREE_DAYS: "1 to 3 days", LATER: "After 3 days", NONE: "Not contacted" };
 const TYPE_LABEL: Record<string, string> = { CALL: "Calls", VISIT: "Visits", WHATSAPP: "WhatsApp", EMAIL: "Emails" };
 const STAGE_LABEL: Record<string, string> = { NEW: "All new leads", CONTACTED: "Contacted", TEST_RIDE: "Test ride", BOOKED: "Booked" };
 
