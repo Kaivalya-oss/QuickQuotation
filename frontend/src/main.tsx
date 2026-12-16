@@ -11,11 +11,9 @@ import { StopReminders } from "./pages/StopReminders";
 import { Dashboard } from "./pages/Dashboard";
 import { AcceptInvitation } from "./pages/AcceptInvitation";
 import { FollowUps } from "./pages/FollowUps";
-import { ForgotPassword } from "./pages/ForgotPassword";
 import { Insights } from "./pages/Insights";
 import { LeadDetail, Leads } from "./pages/Leads";
 import { Login } from "./pages/Login";
-import { ResetPassword } from "./pages/ResetPassword";
 import { Notifications } from "./pages/Notifications";
 import { Plans } from "./pages/Plans";
 import { QuotationDetail } from "./pages/QuotationDetail";
@@ -56,8 +54,6 @@ function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/select-showroom" element={<SelectShowroom />} />
       <Route path="/showroom/invite" element={<AcceptInvitation />} />
       <Route path="/stop-reminders/:tenant/:token" element={<StopReminders />} />

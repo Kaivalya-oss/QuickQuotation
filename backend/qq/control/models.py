@@ -112,34 +112,12 @@ class AdminSpentToken(ControlBase):
 
 
 class LoginThrottle(ControlBase):
-    """Failed sign-ins per key ("acct:<email>", "ip:<addr>", "admin:<email>"); also time-window reset limits."""
+    """Failed sign-ins per key ("acct:<email>", "ip:<addr>", "admin:<email>"); locks after too many."""
     __tablename__ = "login_throttle"
     key: Mapped[str] = mapped_column(String(320), primary_key=True)
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = _updated()
-
-
-class PasswordResetToken(ControlBase):
-    """Single-use, 60-minute password reset tokens for showroom user_accounts only (never platform_admin)."""
-    __tablename__ = "password_reset_tokens"
-    __table_args__ = (
-        CheckConstraint("NOT (used_at IS NOT NULL AND revoked_at IS NOT NULL)",
-                        name="ck_password_reset_not_both_used_revoked"),
-        CheckConstraint("expires_at > created_at", name="ck_password_reset_expiry"),
-        Index("ix_password_reset_tokens_active_user", "user_id",
-              postgresql_where=text("used_at IS NULL AND revoked_at IS NULL")),
-    )
-    id: Mapped[uuid.UUID] = _pk()
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    requested_ip: Mapped[str | None] = mapped_column(String(64))
-    used_ip: Mapped[str | None] = mapped_column(String(64))
-    created_at: Mapped[datetime] = _created()
 
 
 # ---------- showrooms and membership ----------

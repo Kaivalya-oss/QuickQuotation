@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { ThemeSwitch } from "../components/theme";
@@ -7,8 +7,6 @@ import { ThemeSwitch } from "../components/theme";
 export function Login() {
   const { session, signIn } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
-  const resetSuccess = Boolean((location.state as { resetSuccess?: boolean } | null)?.resetSuccess);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +34,6 @@ export function Login() {
       <form className="card auth-card" onSubmit={submit} noValidate>
         <h1 className="brand">QuickQuotation</h1>
         <p className="muted">Sign in to your showroom</p>
-        {resetSuccess && <p className="small" role="status">Your password has been reset. Sign in with your new password.</p>}
         <label>
           Email
           <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)}
@@ -51,7 +48,6 @@ export function Login() {
         <button className="primary" type="submit" disabled={busy || !email || !password}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
-        <Link className="muted small" to="/forgot-password">Forgot password?</Link>
       </form>
     </main>
   );
