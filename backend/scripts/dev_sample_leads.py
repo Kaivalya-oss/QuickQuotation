@@ -1,5 +1,5 @@
-"""Local development only: fills the demo showrooms with three months of made-up leads, so Insights has something to
-show. Adds two demo salespeople where a showroom has fewer than two. Safe to run again (it adds nothing twice).
+"""Local development only: fills the demo showrooms with three months of made-up leads and follow-ups, so Insights has
+something to show. Adds two demo salespeople where a showroom has fewer than two. Safe to run again (it adds nothing twice).
 
     python -m scripts.dev_sample_leads
 """
@@ -17,7 +17,7 @@ from qq.settings import get_settings
 from qq.showroom.tenant_db import session_for
 from qq.showroom_db.models import StaffProfile  # first: it registers every table module
 from qq.showroom_db.catalogue import Customer
-from qq.showroom_db.crm import CrmActivity, Lead
+from qq.showroom_db.crm import CrmActivity, FollowUp, Lead
 
 PREFIX = "+9190000"
 FIRST = ("Aarav", "Diya", "Kabir", "Ananya", "Rohan", "Isha", "Vivaan", "Sara", "Arjun", "Pooja", "Karan", "Nisha")
@@ -97,13 +97,45 @@ async def fill(tenant: Tenant, count: int) -> int:
     return count
 
 
+async def fill_follow_ups(tenant: Tenant) -> int:
+    """One past follow-up for most sample leads: the stronger salesperson does them on time more often."""
+    rng, added = random.Random(tenant.slug), 0
+    async with await session_for(tenant.id) as db:
+        sample = select(Lead).join(Customer, Customer.id == Lead.customer_id).where(
+            Customer.phone.like(f"{PREFIX}%"), Lead.created_at < now() - timedelta(days=3))
+        if (await db.execute(select(FollowUp.id).where(FollowUp.lead_id.in_(
+                sample.with_only_columns(Lead.id)), FollowUp.outcome == "Sample").limit(1))).first():
+            return 0
+        strong = None
+        for lead in (await db.execute(sample.order_by(Customer.phone))).scalars().all():
+            mid = lead.assigned_to_membership_id
+            strong = strong or mid
+            if mid is None or rng.random() < 0.2:
+                continue
+            due = min(lead.created_at + timedelta(days=rng.uniform(0.1, 2)), now() - timedelta(days=2))
+            done = None if rng.random() > (0.95 if mid == strong else 0.75) else \
+                due + timedelta(minutes=rng.uniform(5, 90) if rng.random() < (0.85 if mid == strong else 0.5) else 1700)
+            f = FollowUp(lead_id=lead.id, assigned_to_membership_id=mid, created_by_membership_id=mid, scheduled_at=due,
+                         type=rng.choice(("CALL", "CALL", "CALL", "VISIT", "WHATSAPP")), created_at=lead.created_at,
+                         status="COMPLETED" if done else "MISSED", completed_at=done,
+                         outcome="Sample" if done else None, closed_reason=None if done else "Sample")
+            db.add(f)
+            await db.flush()
+            db.add(CrmActivity(lead_id=lead.id, subject_type="FOLLOW_UP", subject_id=f.id, actor_membership_id=mid,
+                               action="FOLLOW_UP_COMPLETED" if done else "FOLLOW_UP_MISSED", created_at=done or due))
+            added += 1
+        await db.commit()
+    return added
+
+
 async def main() -> None:
     if get_settings().is_production:
         raise SystemExit("dev_sample_leads is for local development only")
     async with control_sessionmaker()() as s:
         tenants = (await s.execute(select(Tenant).where(Tenant.status == "ACTIVE").order_by(Tenant.name))).scalars().all()
     for tenant in tenants:
-        print(f"{tenant.name}: {await fill(tenant, 80)} sample leads added")
+        print(f"{tenant.name}: {await fill(tenant, 80)} sample leads, "
+              f"{await fill_follow_ups(tenant)} follow-ups added")
 
 
 if __name__ == "__main__":

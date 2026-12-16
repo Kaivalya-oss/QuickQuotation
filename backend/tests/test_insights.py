@@ -2,9 +2,15 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import asyncpg
+
+from qq.control.db import control_sessionmaker
+from qq.control.models import TenantDatabase
 from qq.jobs.reminders import ReminderSettings
 from qq.jobs.reminders import run_once as remind
 from qq.jobs.subscriptions import run_once as bill
+from qq.secrets_store import owner_secret_store
+from qq.settings import get_settings
 from tests.conftest import H
 from tests.test_leads import L, new_lead, team
 from tests.test_onboarding import A
@@ -113,7 +119,7 @@ async def test_without_the_feature_managers_get_a_count_and_never_the_leads(admi
     head = await data(showroom, f"{I}/quiet-leads", s.head["tok"])
     assert head["count"] == 1 and "open_quotation_value" not in head
     assert "count" not in await data(showroom, f"{I}/quiet-leads", s.sp1["tok"])
-    for path in ("funnel", "team-comparison"):
+    for path in ("funnel", "team-comparison", "response-time", "follow-up-results"):
         got = await data(showroom, f"{I}/{path}", s.owner)
         assert got["included"] is False and set(got) == {"included", "unlocked_by"}
     await remind(ReminderSettings(QUIET_DIGEST_HOUR=0))
@@ -208,3 +214,119 @@ async def test_another_showrooms_request_cannot_be_withdrawn(admin, showroom):
     other = await team(admin, showroom, s.tok)
     r = await showroom.post(f"{P}/requests/{mine['id']}/withdraw", headers=H(other.owner))
     assert r.status_code == 404
+
+
+async def owner_conn(s):
+    async with control_sessionmaker()() as c:
+        row = await c.get(TenantDatabase, uuid.UUID(s.tenant["id"]))
+    st = get_settings()
+    return await asyncpg.connect(host=st.db_host, port=st.db_port, user=row.owner_role_name,
+                                 password=owner_secret_store().get(row.owner_secret_ref), database=row.database_name)
+
+
+async def sql(s, query, *args) -> None:
+    """Moves things in time. As the database's owner: the app itself can't change history."""
+    conn = await owner_conn(s)
+    try:
+        await conn.execute(query, *args)
+    finally:
+        await conn.close()
+
+
+async def follow_up(showroom, s, lead, due: timedelta, kind="CALL", who=None, done: timedelta | None = None) -> str:
+    """Due and done are given as times ago."""
+    at = datetime.now(timezone.utc)
+    r = await showroom.post(f"{B}/follow-ups", headers=H(s.owner), json={
+        "lead_id": lead["id"], "type": kind, "scheduled_at": (at - due).isoformat(),
+        **({"assigned_to": who["mid"]} if who else {})})
+    assert r.status_code == 201, r.text
+    fid = r.json()["data"]["id"]
+    if done is not None:
+        r = await showroom.post(f"{B}/follow-ups/{fid}/complete", headers=H(s.owner), json={"outcome": "Spoke"})
+        assert r.status_code == 200, r.text
+        await sql(s, "UPDATE follow_ups SET completed_at = $1 WHERE id = $2", at - done, uuid.UUID(fid))
+        await sql(s, "UPDATE crm_activity SET created_at = $1 WHERE subject_id = $2 AND action = 'FOLLOW_UP_COMPLETED'",
+                  at - done, uuid.UUID(fid))
+    return fid
+
+
+async def test_response_time(admin, showroom):
+    s = await team(admin, showroom)
+    await on_plan(admin, s, {"analytics.response_time": True}, price="2000.00")
+
+    async def lead(who, ago: timedelta, *statuses, after: timedelta | None = None):
+        x = await new_lead(showroom, s.owner, s.customer["id"], assigned_to=who["mid"])
+        await move(showroom, s.owner, x, *statuses)
+        at = datetime.now(timezone.utc) - ago
+        await sql(s, "UPDATE leads SET created_at = $1 WHERE id = $2", at, uuid.UUID(x["id"]))
+        if after is not None:
+            await sql(s, "UPDATE crm_activity SET created_at = $1 WHERE lead_id = $2 AND action = 'LEAD_STATUS_CHANGED'",
+                      at + after, uuid.UUID(x["id"]))
+        return x
+
+    day = timedelta(days=1)
+    await lead(s.sp1, 10 * day, "BOOKED", after=timedelta(minutes=20))
+    called = await lead(s.sp1, 10 * day)                    # a completed follow-up is contact too
+    await follow_up(showroom, s, called, 9.5 * day, done=9.5 * day)
+    await lead(s.sp2, 10 * day, "CONTACTED", after=5 * day)
+    await lead(s.sp2, 10 * day, "LOST", after=2 * day)      # lost without ever being contacted
+    waiting = await lead(s.sp2, 10 * day)
+    await follow_up(showroom, s, waiting, 9 * day)          # planned isn't contact
+    await lead(s.sp2, 100 * day, "CONTACTED", after=3 * day)
+
+    got = await data(showroom, f"{I}/response-time", s.owner)
+    assert (got["leads"], got["contacted"], got["waiting"], got["lost_uncontacted"]) == (5, 3, 1, 1)
+    assert got["median_minutes"] == 720 and got["within_day"] == 40.0
+    assert got["previous_median_minutes"] == 3 * 1440
+    assert [(x["speed"], x["leads"], x["booked"]) for x in got["speeds"]] == [
+        ("HOUR", 1, 1), ("DAY", 1, 0), ("THREE_DAYS", 0, 0), ("LATER", 1, 0), ("NONE", 2, 0)]
+    assert got["speeds"][0]["conversion"] == 100.0
+    assert [(r["membership_id"], r["median_minutes"]) for r in got["rows"]] == [
+        (s.sp2["mid"], 5 * 1440), (s.sp1["mid"], 370)]      # slowest first
+    assert (await showroom.get(f"{I}/response-time", headers=H(s.sp1["tok"]))).status_code == 403
+    empty = await data(showroom, f"{I}/response-time?from=2020-01-01&to=2020-02-01", s.head["tok"])
+    assert empty["leads"] == 0 and empty["median_minutes"] is None and empty["rows"] == []
+
+
+async def test_follow_up_results(admin, showroom):
+    s = await team(admin, showroom)
+    await on_plan(admin, s, {"analytics.followup_effectiveness": True}, price="2000.00")
+    day = timedelta(days=1)
+
+    async def lead(who):
+        return await new_lead(showroom, s.owner, s.customer["id"], assigned_to=who["mid"])
+
+    async def moved(x, status, ago):
+        await move(showroom, s.owner, x, status)
+        await sql(s, "UPDATE crm_activity SET created_at = $1 WHERE lead_id = $2 AND action = 'LEAD_STATUS_CHANGED'",
+                  datetime.now(timezone.utc) - ago, uuid.UUID(x["id"]))
+
+    won, lost, slow, fresh = await lead(s.sp1), await lead(s.sp1), await lead(s.sp2), await lead(s.sp2)
+    await follow_up(showroom, s, won, 20 * day, done=20 * day)                 # moved on 3 days later
+    await follow_up(showroom, s, lost, 20 * day, kind="VISIT", done=20 * day)  # losing a lead isn't moving forward
+    await follow_up(showroom, s, slow, 20 * day, done=18 * day)                # late; moved, but 10 days later
+    await follow_up(showroom, s, fresh, 2 * day, done=2 * day)                 # too recent to judge
+    await follow_up(showroom, s, fresh, 1 * day, kind="VISIT")                 # overdue
+    await follow_up(showroom, s, fresh, -5 * day)                              # not due yet
+    cancelled = await follow_up(showroom, s, fresh, 3 * day)
+    r = await showroom.post(f"{B}/follow-ups/{cancelled}/cancel", headers=H(s.owner), json={})
+    assert r.status_code == 200
+    again = await follow_up(showroom, s, fresh, 3 * day)                       # only its replacement counts
+    r = await showroom.post(f"{B}/follow-ups/{again}/reschedule", headers=H(s.owner), json={
+        "scheduled_at": (datetime.now(timezone.utc) + 4 * day).isoformat()})
+    assert r.status_code == 201
+    await moved(won, "CONTACTED", 17 * day)
+    await moved(lost, "LOST", 19 * day)
+    await moved(slow, "CONTACTED", 8 * day)
+
+    got = await data(showroom, f"{I}/follow-up-results", s.owner)
+    assert (got["due"], got["on_time"], got["late"], got["not_done"], got["on_time_share"]) == (5, 3, 1, 1, 60.0)
+    assert (got["judged"], got["led_on"], got["led_on_share"]) == (3, 1, 33.3)
+    assert [(t["type"], t["due"], t["judged"], t["led_on_share"]) for t in got["types"]] == [
+        ("CALL", 3, 2, 50.0), ("VISIT", 2, 1, 0.0)]
+    rows = {r["membership_id"]: r for r in got["rows"]}
+    assert rows[s.sp1["mid"]]["on_time_share"] == 100.0 and rows[s.sp2["mid"]]["not_done"] == 1
+    assert got["rows"][0]["membership_id"] == s.sp2["mid"]                     # who needs attention first
+    assert got["previous"] == {"on_time_share": None, "led_on_share": None}
+    assert s.customer["name"] not in str(got)
+    assert (await showroom.get(f"{I}/follow-up-results", headers=H(s.sp1["tok"]))).status_code == 403

@@ -33,8 +33,31 @@ interface Comparison {
     quotations_issued: number; quotations_accepted: number; acceptance: number | null })[];
 }
 
+interface ResponseRow { leads: number; contacted: number; median_minutes: number | null; within_day: number | null; waiting: number; lost_uncontacted: number }
+interface ResponseTime extends ResponseRow {
+  included: true;
+  previous_median_minutes: number | null;
+  speeds: (Outcomes & { speed: string; share: number | null })[];
+  rows: (ResponseRow & { membership_id: string | null; name: string | null })[];
+}
+interface Results { due: number; on_time: number; late: number; not_done: number; on_time_share: number | null; judged: number; led_on: number; led_on_share: number | null }
+interface FollowUpResults extends Results {
+  included: true;
+  previous: { on_time_share: number | null; led_on_share: number | null };
+  types: (Results & { type: string })[];
+  rows: (Results & { membership_id: string | null; name: string | null })[];
+}
+
 const pct = (v: number | null) => (v === null ? "—" : `${v}%`);
 const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+const wait = (minutes: number | null) => {
+  if (minutes === null) return "—";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`;
+  return days(Math.round(minutes / 1440));
+};
+const SPEED_LABEL: Record<string, string> = { HOUR: "Within an hour", DAY: "Within a day", THREE_DAYS: "Within 3 days", LATER: "Later", NONE: "Not contacted" };
+const TYPE_LABEL: Record<string, string> = { CALL: "Calls", VISIT: "Visits", WHATSAPP: "WhatsApp", EMAIL: "Emails" };
 const STAGE_LABEL: Record<string, string> = { NEW: "All new leads", CONTACTED: "Contacted", TEST_RIDE: "Test ride", BOOKED: "Booked" };
 
 export const useQuietLeads = (n = 2, enabled = true) =>
@@ -75,7 +98,7 @@ export function Insights() {
       {manager && (
         <>
           <div className="toolbar">
-            <label>Leads created in
+            <label>Period
               <select value={period} onChange={(e) => setPeriod(Number(e.target.value))}>
                 <option value={30}>the last 30 days</option>
                 <option value={90}>the last 90 days</option>
@@ -85,6 +108,8 @@ export function Insights() {
           </div>
           <FunnelSection period={period} />
           <ComparisonSection period={period} />
+          <ResponseSection period={period} />
+          <FollowUpSection period={period} />
         </>
       )}
     </div>
@@ -160,6 +185,7 @@ function FunnelSection({ period }: { period: number }) {
   return (
     <section className="card">
       <h2>Where leads are lost</h2>
+      <p className="muted small">Leads created in this period.</p>
       <ErrorText error={q.error} />
       {!d ? <p className="muted">{q.isLoading ? "Loading…" : ""}</p> : !d.included ? (
         <Upsell plan={d.unlocked_by}>
@@ -228,6 +254,85 @@ function ComparisonSection({ period }: { period: number }) {
           <p className="muted small">Leads count for whoever they're assigned to now. With only a few leads, a percentage says little.
             ▲▼ compares with the period before.</p>
         </>
+      )}
+    </section>
+  );
+}
+
+function ResponseSection({ period }: { period: number }) {
+  const q = useQuery({ queryKey: ["response-time", period],
+    queryFn: () => api<ResponseTime | Locked>(`/api/v1/insights/response-time?${range(period)}`) });
+  const d = q.data;
+  return (
+    <section className="card">
+      <h2>How fast new leads are contacted</h2>
+      <ErrorText error={q.error} />
+      {!d ? <p className="muted">{q.isLoading ? "Loading…" : ""}</p> : !d.included ? (
+        <Upsell plan={d.unlocked_by}>
+          <p className="muted">See how long new customers wait for a first call, who is slow to answer, and how many book when they're called quickly.</p>
+        </Upsell>
+      ) : d.leads === 0 ? <Empty>No leads were created in this period.</Empty> : (
+        <div className="stack">
+          <p>{d.median_minutes === null ? "No new lead has been contacted yet." : <>New leads typically wait <strong>{wait(d.median_minutes)}</strong> for first contact.</>}
+            {d.median_minutes !== null && d.previous_median_minutes !== null &&
+              <span className="muted small"> It was {wait(d.previous_median_minutes)} in the period before.</span>}
+            {d.waiting > 0 && <> <strong>{d.waiting}</strong> {d.waiting === 1 ? "is" : "are"} still waiting.</>}</p>
+          <table>
+            <thead><tr><th>First contact</th><th className="num">Leads</th><th className="num">Share</th><th className="num">Booked</th><th className="num">Conversion</th></tr></thead>
+            <tbody>{d.speeds.map((s) => (
+              <tr key={s.speed}><td>{SPEED_LABEL[s.speed]}</td><td className="num">{s.leads}</td><td className="num">{pct(s.share)}</td>
+                <td className="num">{s.booked}</td><td className="num"><strong>{pct(s.conversion)}</strong></td></tr>
+            ))}</tbody>
+          </table>
+          <table>
+            <thead><tr><th>Name</th><th className="num">Leads</th><th className="num">Typical wait</th><th className="num">Within a day</th><th className="num">Still waiting</th><th className="num">Lost without contact</th></tr></thead>
+            <tbody>{d.rows.map((r) => (
+              <tr key={r.membership_id ?? "none"}><td>{r.name ?? <span className="warn-text">Unassigned</span>}</td><td className="num">{r.leads}</td>
+                <td className="num"><strong>{wait(r.median_minutes)}</strong></td><td className="num">{pct(r.within_day)}</td>
+                <td className="num">{r.waiting}</td><td className="num">{r.lost_uncontacted}</td></tr>
+            ))}</tbody>
+          </table>
+          <p className="muted small">Counted from adding the lead until a follow-up or test ride is completed, or the lead is marked contacted.
+            Nights and closed days count too. Half of the contacted leads waited less than the typical wait, half waited longer.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FollowUpSection({ period }: { period: number }) {
+  const q = useQuery({ queryKey: ["follow-up-results", period],
+    queryFn: () => api<FollowUpResults | Locked>(`/api/v1/insights/follow-up-results?${range(period)}`) });
+  const d = q.data;
+  const row = (r: Results) => (
+    <><td className="num">{r.due}</td><td className="num">{r.on_time}<span className="muted small"> · {pct(r.on_time_share)}</span></td>
+      <td className="num">{r.late}</td><td className="num">{r.not_done}</td>
+      <td className="num"><strong>{pct(r.led_on_share)}</strong>{r.judged > 0 && <span className="muted small"> · {r.led_on} of {r.judged}</span>}</td></>
+  );
+  const head = (first: string) => (
+    <thead><tr><th>{first}</th><th className="num">Due</th><th className="num">Done on the day</th><th className="num">Done late</th>
+      <th className="num">Not done</th><th className="num">Lead moved forward</th></tr></thead>
+  );
+  return (
+    <section className="card">
+      <h2>Do follow-ups work?</h2>
+      <ErrorText error={q.error} />
+      {!d ? <p className="muted">{q.isLoading ? "Loading…" : ""}</p> : !d.included ? (
+        <Upsell plan={d.unlocked_by}>
+          <p className="muted">See who does their follow-ups on time, and whether calls, visits or messages move customers closer to booking.</p>
+        </Upsell>
+      ) : d.due === 0 ? <Empty>No follow-ups were due in this period.</Empty> : (
+        <div className="stack">
+          <p><strong>{pct(d.on_time_share)}</strong> of follow-ups were done on their day.
+            <Change now={d.on_time_share} before={d.previous.on_time_share} />
+            {d.led_on_share !== null && <> After <strong>{pct(d.led_on_share)}</strong> of those done, the lead moved forward within a week.
+              <Change now={d.led_on_share} before={d.previous.led_on_share} /></>}</p>
+          <table>{head("Type")}<tbody>{d.types.map((t) => <tr key={t.type}><td>{TYPE_LABEL[t.type] ?? t.type}</td>{row(t)}</tr>)}</tbody></table>
+          <table>{head("Name")}<tbody>{d.rows.map((r) => (
+            <tr key={r.membership_id ?? "none"}><td>{r.name ?? <span className="warn-text">Unassigned</span>}</td>{row(r)}</tr>))}</tbody></table>
+          <p className="muted small">"Moved forward" counts only follow-ups done at least a week ago. It shows what happened next, not that the follow-up caused it.
+            Cancelled and rescheduled follow-ups aren't counted.</p>
+        </div>
       )}
     </section>
   );

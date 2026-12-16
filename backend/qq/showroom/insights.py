@@ -1,4 +1,5 @@
-"""Insights: leads gone quiet (Intermediate), the conversion funnel and the team comparison (Advanced).
+"""Insights: leads gone quiet (Intermediate); conversion funnel, team comparison, response time and follow-up
+results (Advanced).
 
 Where the plan doesn't include one, the answer says so ("included": false) and names the plan that does. For quiet
 leads, managers then still get the count (and the Owner the quotation value), never which leads they are.
@@ -7,14 +8,23 @@ A lead is QUIET when it is open, nothing has happened on it for `days`, and noth
 test ride still to come. An overdue follow-up doesn't count as planned. The 2-day default is the value of
 ADR-12, approved 2026-12-15; people can look at 1 to 30 days.
 
+Response time runs from adding the lead to the first recorded contact: a completed follow-up or test ride, or the
+lead being moved to Contacted or beyond. It is clock time, nights and closed days included: opening hours aren't
+recorded. Nothing can be measured that nobody recorded.
+
+A follow-up "led on" if its lead moved forward on the day it was done or in the 7 days after. Only follow-ups done
+at least 7 days ago are judged, or recent ones would look worse than they are. This shows what went together, not
+what caused what.
+
 Money follows reports.py: totals go to Owners only, and are quotation values, not revenue.
 """
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from statistics import median
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control.entitlements import cheapest_plan_with
@@ -24,7 +34,7 @@ from qq.showroom.context import ALL_ROLES, MANAGERS, OWNER
 from qq.showroom.crm_common import leads_in_scope
 from qq.showroom.deps import Ctx, business
 from qq.showroom.ownership import OPEN_FOLLOW_UP, OPEN_LEAD, OPEN_RIDE
-from qq.showroom.reports import directory, money, period
+from qq.showroom.reports import IST, directory, money, period
 from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.crm import CrmActivity, FollowUp, Lead, LeadQuotation, TestRide
 from qq.showroom_db.quotations import Quotation, QuotationOption
@@ -33,6 +43,9 @@ router = APIRouter(prefix="/insights", tags=["insights"])
 QUIET_DAYS = 2
 LIST_LIMIT = 200
 STAGES = ("NEW", "CONTACTED", "TEST_RIDE", "BOOKED")
+# How soon a new lead was first contacted: upper limits, then "LATER".
+SPEEDS = (("HOUR", timedelta(hours=1)), ("DAY", timedelta(days=1)), ("THREE_DAYS", timedelta(days=3)))
+LED_ON_WITHIN = timedelta(days=7)
 
 
 async def _locked(ctx: Ctx, feature: str) -> dict:
@@ -196,3 +209,118 @@ async def team_comparison(from_: date | None = Query(None, alias="from"), to: da
                     "acceptance": percent(accepted, issued)})
     out.sort(key=lambda r: (-(r["conversion"] or 0), -r["booked"], -r["leads"], r["name"] or ""))
     return ok({"included": True, "from": d1, "to": d2, "showroom": _outcomes(rows), "rows": out})
+
+
+# ---------- response time ----------
+
+def _moved_forward():
+    return and_(CrmActivity.action == "LEAD_STATUS_CHANGED", CrmActivity.details["to"].astext.in_(STAGES[1:]))
+
+
+async def _first_contacts(ctx: Ctx, start: datetime, end: datetime) -> list[tuple]:
+    """Leads created in the period: (assignee, outcome, time until first contact or None)."""
+    first = (select(CrmActivity.lead_id, func.min(CrmActivity.created_at).label("at"))
+             .where(or_(CrmActivity.action.in_(("FOLLOW_UP_COMPLETED", "TEST_RIDE_COMPLETED")), _moved_forward()))
+             .group_by(CrmActivity.lead_id).subquery())
+    rows = await ctx.db.execute(select(Lead.assigned_to_membership_id, Lead.status, Lead.created_at, first.c.at)
+                                .outerjoin(first, first.c.lead_id == Lead.id)
+                                .where(Lead.created_at >= start, Lead.created_at < end))
+    return [(mid, status if status in ("BOOKED", "LOST") else "OPEN", max(at - made, timedelta(0)) if at else None)
+            for mid, status, made, at in rows.tuples()]
+
+
+def _speed(waited: timedelta | None) -> str:
+    return "NONE" if waited is None else next((name for name, limit in SPEEDS if waited <= limit), "LATER")
+
+
+def _response(rows: list[tuple]) -> dict:
+    waits = [w for *_, w in rows if w is not None]
+    return {"leads": len(rows), "contacted": len(waits),
+            "median_minutes": round(median(waits).total_seconds() / 60) if waits else None,
+            "within_day": percent(sum(w <= timedelta(days=1) for w in waits), len(rows)),
+            "waiting": sum(w is None and outcome == "OPEN" for _, outcome, w in rows),
+            "lost_uncontacted": sum(w is None and outcome == "LOST" for _, outcome, w in rows)}
+
+
+@router.get("/response-time")
+async def response_time(from_: date | None = Query(None, alias="from"), to: date | None = None,
+                        ctx: Ctx = Depends(business(*MANAGERS))):
+    """How soon the leads created in the period were first contacted, what became of them, and by whom."""
+    d1, d2, start, end = period(from_, to, default_days=90)
+    if not ctx.plan.allows("analytics.response_time"):
+        return ok(await _locked(ctx, "analytics.response_time"))
+    rows = await _first_contacts(ctx, start, end)
+    people = await directory(ctx)
+    by_speed, by_person = defaultdict(list), defaultdict(list)
+    for row in rows:
+        by_speed[_speed(row[2])].append(row)
+        by_person[row[0]].append(row)
+    speeds = [{"speed": name, "share": percent(len(by_speed[name]), len(rows)),
+               **_outcomes([(outcome, 1) for _, outcome, _ in by_speed[name]])}
+              for name in (*[n for n, _ in SPEEDS], "LATER", "NONE")]
+    out = [{"membership_id": str(mid) if mid else None,
+            "name": people.get(mid, {}).get("name", "Former member") if mid else None, **_response(v)}
+           for mid, v in by_person.items()]
+    # Slowest first: that's who needs attention. People who have contacted nobody come before everyone.
+    out.sort(key=lambda r: (r["median_minutes"] is not None, -(r["median_minutes"] or 0), r["name"] or ""))
+    return ok({"included": True, "from": d1, "to": d2, **_response(rows), "speeds": speeds, "rows": out,
+               "previous_median_minutes": _response(await _first_contacts(ctx, *_before(start, end)))[
+                   "median_minutes"]})
+
+
+# ---------- follow-up results ----------
+
+async def _follow_ups(ctx: Ctx, start: datetime, end: datetime, at: datetime) -> list[tuple]:
+    """Follow-ups that were due in the period: (type, assignee, result, led on: True/False, or None if not judged).
+    Cancelled ones don't count, nor do rescheduled ones: the follow-up that replaced them does."""
+    ist = "Asia/Kolkata"
+    day_done = func.timezone(ist, func.date_trunc("day", func.timezone(ist, FollowUp.completed_at)))
+    led_on = exists().where(CrmActivity.lead_id == FollowUp.lead_id, _moved_forward(),
+                            CrmActivity.created_at >= day_done,
+                            CrmActivity.created_at <= FollowUp.completed_at + LED_ON_WITHIN)
+    rows = await ctx.db.execute(
+        select(FollowUp.type, FollowUp.assigned_to_membership_id, FollowUp.scheduled_at, FollowUp.completed_at, led_on)
+        .where(FollowUp.status.in_(("SCHEDULED", "COMPLETED", "MISSED")),
+               FollowUp.scheduled_at >= start, FollowUp.scheduled_at < end,
+               or_(FollowUp.scheduled_at <= at, FollowUp.status == "COMPLETED")))
+    out = []
+    for kind, mid, due, done, moved in rows.tuples():
+        if done is None:
+            out.append((kind, mid, "NOT_DONE", None))
+        else:
+            on_time = (done + IST).date() <= (due + IST).date()
+            out.append((kind, mid, "ON_TIME" if on_time else "LATE", moved if done <= at - LED_ON_WITHIN else None))
+    return out
+
+
+def _results(rows: list[tuple]) -> dict:
+    count = {k: sum(r[2] == k for r in rows) for k in ("ON_TIME", "LATE", "NOT_DONE")}
+    judged = [r[3] for r in rows if r[3] is not None]
+    return {"due": len(rows), "on_time": count["ON_TIME"], "late": count["LATE"], "not_done": count["NOT_DONE"],
+            "on_time_share": percent(count["ON_TIME"], len(rows)), "judged": len(judged), "led_on": sum(judged),
+            "led_on_share": percent(sum(judged), len(judged))}
+
+
+@router.get("/follow-up-results")
+async def follow_up_results(from_: date | None = Query(None, alias="from"), to: date | None = None,
+                            ctx: Ctx = Depends(business(*MANAGERS))):
+    """Whether the follow-ups due in the period were done, and on their day, and whether leads moved forward after."""
+    d1, d2, start, end = period(from_, to, default_days=90)
+    if not ctx.plan.allows("analytics.followup_effectiveness"):
+        return ok(await _locked(ctx, "analytics.followup_effectiveness"))
+    at = now()
+    rows = await _follow_ups(ctx, start, end, at)
+    people = await directory(ctx)
+    by_type, by_person = defaultdict(list), defaultdict(list)
+    for row in rows:
+        by_type[row[0]].append(row)
+        by_person[row[1]].append(row)
+    before = _results(await _follow_ups(ctx, *_before(start, end), at))
+    return ok({"included": True, "from": d1, "to": d2, **_results(rows),
+               "previous": {k: before[k] for k in ("on_time_share", "led_on_share")},
+               "types": sorted([{"type": k, **_results(v)} for k, v in by_type.items()],
+                               key=lambda r: (-r["due"], r["type"])),
+               "rows": sorted([{"membership_id": str(mid) if mid else None,
+                                "name": people.get(mid, {}).get("name", "Former member") if mid else None,
+                                **_results(v)} for mid, v in by_person.items()],
+                              key=lambda r: (r["on_time_share"], -r["due"], r["name"] or ""))})

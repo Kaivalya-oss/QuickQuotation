@@ -58,8 +58,8 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("leads.auto_escalation", Kind.RESTRICTED, "Automatic lead escalation", available=False),
     Feature("analytics.performance_comparison", Kind.RESTRICTED, "Team performance comparison"),
     Feature("analytics.conversion_funnel", Kind.RESTRICTED, "Conversion funnel analytics"),
-    Feature("analytics.response_time", Kind.RESTRICTED, "Response-time tracking", available=False),
-    Feature("analytics.followup_effectiveness", Kind.RESTRICTED, "Follow-up effectiveness reports", available=False),
+    Feature("analytics.response_time", Kind.RESTRICTED, "Response-time tracking"),
+    Feature("analytics.followup_effectiveness", Kind.RESTRICTED, "Follow-up effectiveness reports"),
     Feature("support.priority", Kind.RESTRICTED, "Priority support"),
     # Limits.
     Feature("team.max_staff", Kind.LIMIT, "Staff (Heads of Sales and Salespersons)", 5, 10_000),
