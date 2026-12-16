@@ -100,7 +100,8 @@ async def _assignee_for(ctx: Ctx, requested: uuid.UUID | None) -> uuid.UUID | No
 
 @router.get("")
 async def list_leads(status: str | None = None, assigned_to: uuid.UUID | None = None, unassigned: bool = False,
-                     customer_id: uuid.UUID | None = None, search: str | None = None, paging: Paging = Depends(),
+                     customer_id: uuid.UUID | None = None, alert: uuid.UUID | None = None,
+                     search: str | None = None, paging: Paging = Depends(),
                      ctx: Ctx = Depends(business(*ALL_ROLES))):
     query = leads_in_scope(ctx, select(Lead)).order_by(Lead.last_activity_at.desc())
     if status:
@@ -111,6 +112,9 @@ async def list_leads(status: str | None = None, assigned_to: uuid.UUID | None = 
         query = query.where(Lead.assigned_to_membership_id.is_(None))
     if customer_id:
         query = query.where(Lead.customer_id == customer_id)
+    if alert:  # exactly the leads one "leads have been ignored" alert was about
+        query = query.where(Lead.id.in_(select(CrmActivity.lead_id).where(
+            CrmActivity.action == "LEAD_ESCALATED", CrmActivity.details["alert"].astext == str(alert))))
     if search:
         term = like(search)
         query = query.where(or_(Lead.notes.ilike(term), Lead.source.ilike(term), Lead.customer_id.in_(

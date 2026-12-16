@@ -6,7 +6,9 @@ leads, managers then still get the count (and the Owner the quotation value), ne
 
 A lead is QUIET when it is open, nothing has happened on it for `days`, and nothing is planned on it: no follow-up or
 test ride still to come. An overdue follow-up doesn't count as planned. The 2-day default is the value of
-ADR-12, approved 2026-12-15; people can look at 1 to 30 days.
+ADR-12, approved 2026-12-15; people can look at 1 to 30 days. Work done without opening the lead counts too
+(approved 2026-12-16): changing, issuing or sending a quotation linked to it, and test rides booked for the customer
+without naming a lead, which count for each of that customer's open leads.
 
 Response time runs from adding the lead to the first recorded contact: a completed follow-up or test ride, or the
 lead being moved to Contacted or beyond. It is clock time, nights and closed days included: opening hours aren't
@@ -37,7 +39,8 @@ from qq.showroom.ownership import OPEN_FOLLOW_UP, OPEN_LEAD, OPEN_RIDE
 from qq.showroom.reports import IST, directory, money, period
 from qq.showroom_db.catalogue import Customer
 from qq.showroom_db.crm import CrmActivity, FollowUp, Lead, LeadQuotation, TestRide
-from qq.showroom_db.quotations import Quotation, QuotationOption
+from qq.showroom_db.messaging import OutboundMessage
+from qq.showroom_db.quotations import Quotation, QuotationAuditEvent, QuotationOption
 
 router = APIRouter(prefix="/insights", tags=["insights"])
 QUIET_DAYS = 2
@@ -60,13 +63,40 @@ def percent(part: int, whole: int) -> float | None:
 
 # ---------- leads gone quiet ----------
 
+# What staff do to a quotation. Viewing or downloading one isn't work on the lead, and sending is read from the message.
+QUOTATION_WORK = ("UPDATE_OPTIONS", "UPDATE_DISCOUNT", "STATUS_CHANGE", "CUSTOMER_ACCEPTANCE")
+UNLINKED_RIDE = and_(TestRide.lead_id.is_(None), TestRide.customer_id == Lead.customer_id)
+LEADS_RIDE = or_(TestRide.lead_id == Lead.id, UNLINKED_RIDE)
+
+
+def latest(column, *where):
+    """The newest of something belonging to a lead, inside a query on leads."""
+    return select(func.max(column)).where(*where).correlate(Lead).scalar_subquery()
+
+
+def last_action():
+    """When someone last did something for a lead, including work that isn't recorded on the lead itself."""
+    return func.greatest(
+        Lead.last_activity_at,
+        latest(QuotationAuditEvent.created_at, LeadQuotation.lead_id == Lead.id,
+               QuotationAuditEvent.quotation_id == LeadQuotation.quotation_id,
+               QuotationAuditEvent.actor_membership_id.is_not(None),
+               QuotationAuditEvent.operation_type.in_(QUOTATION_WORK)),
+        latest(OutboundMessage.created_at, LeadQuotation.lead_id == Lead.id,
+               OutboundMessage.quotation_id == LeadQuotation.quotation_id,
+               OutboundMessage.kind == "QUOTATION"),  # the other kinds are automatic
+        latest(CrmActivity.created_at, UNLINKED_RIDE, CrmActivity.subject_type == "TEST_RIDE",
+               CrmActivity.subject_id == TestRide.id, CrmActivity.actor_membership_id.is_not(None)))
+
+
 def quiet_where(at: datetime, days: int) -> tuple:
     planned_call = exists().where(FollowUp.lead_id == Lead.id, FollowUp.status.in_(OPEN_FOLLOW_UP),
                                   FollowUp.scheduled_at >= at)
-    planned_ride = exists().where(TestRide.lead_id == Lead.id, TestRide.status.in_(OPEN_RIDE),
-                                  TestRide.scheduled_at >= at)
-    return (Lead.status.in_(OPEN_LEAD), Lead.last_activity_at <= at - timedelta(days=days), ~planned_call,
-            ~planned_ride)
+    planned_ride = exists().where(LEADS_RIDE, TestRide.status.in_(OPEN_RIDE), TestRide.scheduled_at >= at)
+    before = at - timedelta(days=days)
+    # last_action() is never before last_activity_at, which has an index: most leads are ruled out cheaply.
+    return Lead.status.in_(OPEN_LEAD), Lead.last_activity_at <= before, last_action() <= before, ~planned_call, \
+        ~planned_ride
 
 
 async def quiet_by_assignee(db: AsyncSession, at: datetime, days: int = QUIET_DAYS) -> dict[uuid.UUID | None, int]:
@@ -108,16 +138,17 @@ async def quiet_leads(days: int = Query(QUIET_DAYS, ge=1, le=30), ctx: Ctx = Dep
     def name(mid: uuid.UUID | None) -> str | None:
         return people.get(mid, {}).get("name", "Former member") if mid else None
 
-    rows = (await ctx.db.execute(scope.add_columns(Customer).join(Customer, Customer.id == Lead.customer_id)
-                                 .order_by(Lead.last_activity_at).limit(LIST_LIMIT))).tuples().all()
+    last = last_action()
+    rows = (await ctx.db.execute(scope.add_columns(Customer, last).join(Customer, Customer.id == Lead.customer_id)
+                                 .order_by(last).limit(LIST_LIMIT))).tuples().all()
     data["leads"] = [{"id": str(lead.id), "customer": {"name": c.name, "phone": c.phone}, "status": lead.status,
-                      "assigned_to": name(lead.assigned_to_membership_id), "last_activity_at": lead.last_activity_at,
-                      "days_quiet": (at - lead.last_activity_at).days} for lead, c in rows]
+                      "assigned_to": name(lead.assigned_to_membership_id), "last_activity_at": acted,
+                      "days_quiet": (at - acted).days} for lead, c, acted in rows]
     if ctx.is_manager and ctx.plan.allows("reports.unattended_leads"):
         # Who has unattended leads, how many of those were never contacted at all, and the longest wait.
         grouped = (await ctx.db.execute(select(
             Lead.assigned_to_membership_id, func.count(), func.count().filter(Lead.status == "NEW"),
-            func.min(Lead.last_activity_at)).where(*quiet_where(at, days))
+            func.min(last)).where(*quiet_where(at, days))
             .group_by(Lead.assigned_to_membership_id))).tuples().all()
         data["by_person"] = sorted(
             [{"membership_id": str(mid) if mid else None, "name": name(mid), "quiet": n, "never_contacted": new,

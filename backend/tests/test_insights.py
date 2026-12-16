@@ -111,6 +111,8 @@ async def test_without_the_feature_managers_get_a_count_and_never_the_leads(admi
     r = await showroom.put(f"{B}/quotations/{q['id']}/status", headers=H(s.owner), json={"status": "ISSUED"})
     assert r.status_code == 200, r.text
     await age(s, lead, 5)
+    assert (await data(showroom, f"{I}/quiet-leads", s.owner))["count"] == 0  # its quotation was issued just now
+    await sql(s, "UPDATE quotation_audit_events SET created_at = created_at - interval '5 days'")
 
     owner = await data(showroom, f"{I}/quiet-leads", s.owner)
     assert owner["included"] is False and owner["count"] == 1 and owner["unlocked_by"]

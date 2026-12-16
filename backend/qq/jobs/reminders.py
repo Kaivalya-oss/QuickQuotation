@@ -156,8 +156,6 @@ async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, i
     async with await session_for(tenant_id) as db:
         released = await release_former_members_work(db, room)
         created += await quiet_lead_alerts(db, room, cfg)
-        if room.escalation and _india(current).hour >= cfg.quiet_digest_hour:
-            created += await escalate(db, room.by_role)
         upcoming = (await db.execute(select(FollowUp).where(
             FollowUp.status == "SCHEDULED", FollowUp.scheduled_at >= current, FollowUp.scheduled_at <= horizon)))\
             .scalars().all()
@@ -197,6 +195,10 @@ async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, i
                                       # the time is part of the key, so a rescheduled ride is reminded again
                                       dedupe_key=f"test-ride-upcoming:{t.id}:{t.scheduled_at.isoformat()}")
         await db.commit()
+        # On its own: it holds leads while it works, which must not wait behind (or undo) the reminders above.
+        if room.escalation and _india(current).hour >= cfg.quiet_digest_hour:
+            created += await escalate(db, room.by_role)
+            await db.commit()
     return created, missed, released
 
 

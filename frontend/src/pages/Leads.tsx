@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Page } from "../api/client";
 import type { Activity, Customer, FollowUp, Lead, LeadStatus, Quotation, TestRide } from "../api/types";
 import { day, titleCase, when } from "../components/format";
@@ -19,19 +19,23 @@ export const nextStatuses = (s: LeadStatus): LeadStatus[] =>
 export function Leads() {
   const navigate = useNavigate();
   const { nameOf, manager } = useMembers();
+  const [params] = useSearchParams();
+  const alert = params.get("alert"); // from "N leads have been ignored": show those leads only
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
-  const [unassigned, setUnassigned] = useState(false);
+  const [unassigned, setUnassigned] = useState(params.get("unassigned") === "true");
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const list = useQuery({
-    queryKey: ["leads", status, search, unassigned, page],
+    queryKey: ["leads", status, search, unassigned, alert, page],
     queryFn: () => api<Page<Lead>>(`/api/v1/leads?page=${page}&page_size=20${status ? `&status=${status}` : ""}` +
-      `${unassigned ? "&unassigned=true" : ""}&search=${encodeURIComponent(search)}`),
+      `${unassigned ? "&unassigned=true" : ""}${alert ? `&alert=${encodeURIComponent(alert)}` : ""}&search=${encodeURIComponent(search)}`),
   });
   return (
     <div className="stack">
       <PageHeader title="Leads"><button className="primary" onClick={() => setCreating(true)}>New lead</button></PageHeader>
+      {alert && <p className="notice">Only the leads from your alert, as they are now.{" "}
+        <Link to="/leads" onClick={() => setPage(1)}>Show all leads</Link></p>}
       <section className="card">
         <div className="toolbar">
           <input type="search" placeholder="Search customer, phone or notes" value={search}
