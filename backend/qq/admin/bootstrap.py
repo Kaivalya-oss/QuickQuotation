@@ -1,4 +1,5 @@
 """Offline operator procedures for the single Platform Admin (run on the server console, not over HTTP)."""
+from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,8 +17,12 @@ async def create_platform_admin(session: AsyncSession, email: str, password: str
                                 ) -> PlatformAdmin:
     if (await session.execute(select(PlatformAdmin.id))).first():
         raise BootstrapError("A Platform Admin already exists. There can be only one.")
+    try:  # the same check as the sign-in form's: an address it refuses would lock the only admin out
+        email = validate_email(email.strip(), check_deliverability=False).normalized.lower()
+    except EmailNotValidError as exc:
+        raise BootstrapError(f"That email address can't be used: {exc}") from exc
     await check_new_password(password)
-    admin = PlatformAdmin(email=email.strip().lower(), full_name=full_name, password_hash=hash_password(password))
+    admin = PlatformAdmin(email=email, full_name=full_name, password_hash=hash_password(password))
     session.add(admin)
     await session.flush()
     audit(session, actor_type="SYSTEM", action="ADMIN_CREATED", target_type="platform_admin", target_id=admin.id)

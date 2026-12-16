@@ -201,3 +201,26 @@ async def test_activity_names_the_showroom(admin, showroom):
     items = (await admin.get(f"{A}/activity", headers=H(token))).json()["data"]["items"]
     entry = next(i for i in items if i["action"] == "SHOWROOM_CREATED" and i["tenant_id"] == created["id"])
     assert entry["showroom"] == created["name"]
+
+
+async def test_an_invitation_that_cant_be_emailed_is_saved_and_says_so(admin, showroom, monkeypatch):
+    token = await admin_token(admin)
+
+    async def down(_):
+        raise OSError("no mail server")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(mail, "send", down)
+        created = await create_showroom(admin, token)
+        assert created["email_sent"] is False
+    r = await admin.post(f"{A}/showrooms/{created['id']}/owner-invitation", headers=H(token), json={"email": None})
+    assert r.status_code == 200 and r.json()["data"]["email_sent"] is True and len(mail.SENT) == 1
+
+
+async def test_the_admin_cant_be_created_with_an_address_sign_in_refuses():
+    from qq.admin.bootstrap import BootstrapError, create_platform_admin
+
+    for wrong in ("owner@site", "owner@qq.test", "owner.example.com"):
+        async with control_sessionmaker()() as s:
+            with pytest.raises(BootstrapError):
+                await create_platform_admin(s, wrong, PASSWORD)

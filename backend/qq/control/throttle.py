@@ -1,6 +1,8 @@
-"""Sign-in throttling: after MAX_FAILED_LOGINS consecutive failures for a key, the key is locked for
-LOCKOUT_MINUTES. Keys are per account and per client address, so one attacker can't lock out everyone
-from one IP, and spreading attempts over many IPs still locks the targeted account."""
+"""Sign-in throttling: after too many consecutive failures for a key, the key is locked for LOCKOUT_MINUTES.
+
+"acct:" keys (and the Platform Admin's own) allow MAX_FAILED_LOGINS, so spreading guesses over many addresses still
+locks the targeted account. "ip:" keys allow MAX_FAILED_LOGINS_PER_ADDRESS: that stops one address trying many
+accounts, without one person's typing mistakes locking out colleagues behind the same address."""
 from datetime import timedelta
 
 from sqlalchemy import delete, select
@@ -31,7 +33,7 @@ async def record_failure(session: AsyncSession, keys: list[str]) -> None:
             set_={"failures": LoginThrottle.failures + 1, "updated_at": now()},
         ).returning(LoginThrottle.failures)
         failures = (await session.execute(stmt)).scalar_one()
-        if failures >= s.max_failed_logins:
+        if failures >= (s.max_failed_logins_per_address if key.startswith("ip:") else s.max_failed_logins):
             row = await session.get(LoginThrottle, key)
             row.locked_until = now() + timedelta(minutes=s.lockout_minutes)
             row.failures = 0

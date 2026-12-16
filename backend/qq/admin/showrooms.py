@@ -186,8 +186,8 @@ async def create_showroom(body: ShowroomIn, ctx: AdminContext = Depends(current_
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, action="SHOWROOM_CREATED", tenant_id=tenant.id,
           target_type="tenant", target_id=tenant.id, summary=tenant.name, ip=ctx.ip)
     await session.commit()
-    await mail.send(mail.invitation_mail(membership.email, tenant.name, "OWNER", token))
-    data = await _summary(session, tenant)
+    sent = await mail.try_send(mail.invitation_mail(membership.email, tenant.name, "OWNER", token))
+    data = {**await _summary(session, tenant), "email_sent": sent}
     if get_settings().expose_invitation_token and not get_settings().is_production:
         data["invitation_token"] = token
     return ok(data)
@@ -224,8 +224,8 @@ async def owner_invitation(tenant_id: uuid.UUID, body: OwnerInviteIn, ctx: Admin
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, action="OWNER_INVITED", tenant_id=tenant.id,
           target_type="membership", target_id=membership.id, ip=ctx.ip)
     await session.commit()
-    await mail.send(mail.invitation_mail(membership.email, tenant.name, "OWNER", token))
-    data = member_dict(membership)
+    sent = await mail.try_send(mail.invitation_mail(membership.email, tenant.name, "OWNER", token))
+    data = {**member_dict(membership), "email_sent": sent}
     if get_settings().expose_invitation_token and not get_settings().is_production:
         data["invitation_token"] = token
     return ok(data)

@@ -62,6 +62,17 @@ async def send(mail: Mail) -> None:
     await asyncio.to_thread(_smtp_send, cfg, mail)
 
 
+async def try_send(mail: Mail) -> bool:
+    """For email about something already saved: if it can't be sent, the caller says so instead of reporting that the
+    whole request failed (which would get it repeated)."""
+    try:
+        await send(mail)
+        return True
+    except Exception as exc:
+        log.error("An email couldn't be sent: %s", type(exc).__name__)
+        return False
+
+
 def _smtp_send(cfg: MailSettings, mail: Mail) -> None:
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = cfg.from_address, mail.to, mail.subject

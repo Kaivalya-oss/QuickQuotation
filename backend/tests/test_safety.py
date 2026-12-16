@@ -45,6 +45,23 @@ async def _invite(tenant, email: str, token: str) -> None:
         await s.commit()
 
 
+async def test_one_persons_typing_mistakes_dont_lock_out_their_colleagues(showroom):
+    tenant = await make_tenant()
+    forgetful, colleague = await make_user(), await make_user()
+    for user in (forgetful, colleague):
+        await add_member(tenant, user)
+
+    async def attempt(email, password="wrong-password-123"):
+        return (await showroom.post(f"{S}/auth/login", json={"email": email, "password": password})).status_code
+
+    assert [await attempt(forgetful.email) for _ in range(6)] == [401] * 5 + [429]
+    assert await attempt(colleague.email, PASSWORD) == 200  # same address
+    # One address trying many accounts is still stopped.
+    codes = [await attempt(f"guess{n}@example.com") for n in range(32)]
+    assert codes == [401] * 30 + [429] * 2
+    assert await attempt(colleague.email, PASSWORD) == 429
+
+
 async def test_invitation_password_guesses_are_limited_with_sign_in(showroom):
     user, tenant = await make_user(), await make_tenant(status="AWAITING_OWNER")
     await _invite(tenant, user.email, "invitation-token-1")

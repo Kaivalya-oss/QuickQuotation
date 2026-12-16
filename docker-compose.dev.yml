@@ -109,7 +109,7 @@ services:
       CONTROL_DB_PASSWORD: ${QQ_DEV_JOBS_PASSWORD:?run python infra/dev_env.py}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
     volumes: *devvolumes
-    command: ["python", "-m", "scripts.dev_workers"]
+    command: ["python", "-m", "qq.jobs.worker"]
     depends_on:
       postgres:
         condition: service_healthy

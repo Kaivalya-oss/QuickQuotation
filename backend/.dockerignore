@@ -3,3 +3,7 @@
 .venv
 __pycache__
 .pytest_cache
+.storage
+.qq-test-secrets
+.dev-credentials.json
+tests

@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from qq.errors import conflict, ok
 from qq.messaging.policy import (FEATURE_KEYS, LIMIT_KEYS, check_recipient, counts, ensure_room, lock_usage,
                                  period_bounds, period_key, store_counts)
+from qq.messaging.providers import NotConfigured, provider_for
 from qq.showroom.context import ALL_ROLES
 from qq.showroom.deps import Ctx, business
 from qq.showroom.quotation_service import options_of, require_intact, stored_document
@@ -60,6 +61,10 @@ async def _send(ctx: Ctx, quotation_id: uuid.UUID, channel: str, key: str, overr
         response.status_code = 200
         return ok(message_dict(replay))
     ctx.needs(FEATURE_KEYS[channel])
+    try:
+        provider_for(channel)
+    except NotConfigured:  # say so now, rather than queue a message that can only fail
+        raise conflict("Sending on WhatsApp isn't available yet. Please send it by email.", "CHANNEL_NOT_AVAILABLE")
     if quote.status not in SENDABLE:
         raise conflict("Issue the quotation before sending it.", "QUOTATION_NOT_ISSUED", {"status": quote.status})
     await require_intact(ctx.db, quote)

@@ -40,7 +40,7 @@ type Tab = "overview" | "subscription" | "legal";
 export function ShowroomDetail() {
   const { id = "" } = useParams();
   const location = useLocation();
-  const created = (location.state as { created?: string } | null)?.created;
+  const { created, emailSent = true } = (location.state ?? {}) as { created?: string; emailSent?: boolean };
   const [tab, setTab] = useState<Tab>("overview");
   const q = useQuery({
     queryKey: ["showroom", id],
@@ -60,8 +60,10 @@ export function ShowroomDetail() {
         <>
           <PageHeader title={s.name}><Status value={s.status} /></PageHeader>
           {created && (
-            <div className="card notice success" role="status">
-              Showroom created. An invitation was emailed to {created}. Its database is being set up meanwhile.
+            <div className={`card notice ${emailSent ? "success" : "warn-text"}`} role="status">
+              {emailSent ? `Showroom created. An invitation was emailed to ${created}.`
+                : `Showroom created, but the email to ${created} couldn't be sent. Use "Resend invitation" in a few minutes.`}
+              {" "}Its database is being set up meanwhile.
             </div>
           )}
           <div className="tabs" role="tablist">
@@ -113,7 +115,7 @@ function OverviewTab({ s }: { s: Overview }) {
     onSuccess: refresh,
   });
   const invite = useMutation({
-    mutationFn: (to: string | null) => api<Member>(`${A}/showrooms/${s.id}/owner-invitation`, { body: { email: to } }),
+    mutationFn: (to: string | null) => api<Member & { email_sent: boolean }>(`${A}/showrooms/${s.id}/owner-invitation`, { body: { email: to } }),
     onSuccess: () => { setInviting(false); setEmail(""); refresh(); },
   });
 
@@ -168,7 +170,9 @@ function OverviewTab({ s }: { s: Overview }) {
               <button onClick={() => setInviting(true)}>Invite an Owner</button>
             </div>}
           </div>
-          {invite.isSuccess && !inviting && <p className="success small" role="status">Invitation sent. Earlier links for that address no longer work.</p>}
+          {invite.isSuccess && !inviting && (invite.data.email_sent
+            ? <p className="success small" role="status">Invitation sent. Earlier links for that address no longer work.</p>
+            : <p className="warn-text" role="alert">The email couldn't be sent. Try "Resend invitation" again in a few minutes.</p>)}
           <ErrorText error={!inviting && invite.error} />
           {s.owners.length === 0 ? <Empty>No Owner yet.</Empty> : (
             <table>

@@ -67,13 +67,14 @@ function InviteDialog({ canInviteAnyRole, onClose, onDone }: { canInviteAnyRole:
   const [role, setRole] = useState<Role>("SALESPERSON");
   const [done, setDone] = useState(false);
   const save = useMutation({
-    mutationFn: () => api("/api/v1/showroom/tenants/current/invitations", { body: { email, role } }),
+    mutationFn: () => api<{ email_sent: boolean }>("/api/v1/showroom/tenants/current/invitations", { body: { email, role } }),
     onSuccess: () => { setDone(true); onDone(); },
   });
   return (
     <Modal open title="Invite someone" onClose={onClose} busy={save.isPending} submitLabel="Send invitation"
       onSubmit={done ? undefined : () => save.mutate()}>
-      {done ? <p className="success">Invitation emailed to {email}. The link works once and expires in 72 hours.</p> : <>
+      {done && !save.data?.email_sent ? <p className="warn-text">{email} was added, but the email couldn't be sent. Invite them again in a few minutes.</p>
+        : done ? <p className="success">Invitation emailed to {email}. The link works once and expires in 72 hours.</p> : <>
         <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label>Role<select value={role} onChange={(e) => setRole(e.target.value as Role)}>
           <option value="SALESPERSON">Salesperson</option>

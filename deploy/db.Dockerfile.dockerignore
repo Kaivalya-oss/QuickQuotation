@@ -1,0 +1,4 @@
+*
+!deploy/db-tls.sh
+!deploy/backup.sh
+!infra/postgres-init/01-roles.sh

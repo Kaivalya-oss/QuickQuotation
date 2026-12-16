@@ -6,6 +6,7 @@
 #   qq_api, qq_admin, qq_jobs, qq_provisioning
 #                    one per service; their rights are in backend/qq/control/grants.py, applied by migrations
 set -eu
+DATABASES="${QQ_CONTROL_DATABASES:-qq_control qq_control_test}"  # production sets only qq_control
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v control_pw="$QQ_CONTROL_PASSWORD" -v prov_pw="$QQ_PROVISIONER_PASSWORD" -v api_pw="$QQ_API_PASSWORD" \
@@ -18,13 +19,14 @@ ALTER ROLE qq_api LOGIN PASSWORD :'api_pw';
 ALTER ROLE qq_admin LOGIN PASSWORD :'admin_pw';
 ALTER ROLE qq_jobs LOGIN PASSWORD :'jobs_pw';
 ALTER ROLE qq_provisioning LOGIN PASSWORD :'provisioning_pw';
-SELECT format('CREATE DATABASE %I OWNER qq_control', d) FROM unnest(ARRAY['qq_control', 'qq_control_test']) d
-  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = d) \gexec
-REVOKE CONNECT ON DATABASE qq_control FROM PUBLIC;
-REVOKE CONNECT ON DATABASE qq_control_test FROM PUBLIC;
 SQL
 
-for db in qq_control qq_control_test; do
+for db in $DATABASES; do
+  psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -v db="$db" <<'SQL'
+SELECT format('CREATE DATABASE %I OWNER qq_control', :'db')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec
+REVOKE CONNECT ON DATABASE :"db" FROM PUBLIC;
+SQL
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$db" <<'SQL'
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;

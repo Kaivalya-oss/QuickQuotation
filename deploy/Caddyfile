@@ -1,0 +1,71 @@
+# DOMAIN serves the website, app.DOMAIN the showroom app, admin.DOMAIN the Platform Admin app.
+# Caddy gets and renews the certificates by itself. It passes on the visitor's real address and ignores any
+# address a visitor claims, because no trusted_proxies are set: sign-in limits depend on that.
+{
+	email {$CONTACT_EMAIL}
+	admin off
+	servers {
+		protocols h1 h2
+	}
+	{$CADDY_OPTIONS}
+}
+
+(common) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "geolocation=(), camera=(), microphone=()"
+		-Server
+		defer
+	}
+}
+
+# {args[0]}: the built app's folder. {args[1]}: its API.
+(app) {
+	import common
+	header X-Robots-Tag "noindex, nofollow"
+	request_body {
+		max_size 10MB
+	}
+	@api path /api/* /health
+	# Never compressed here: that would change the ETag, which says which version of a quotation someone is editing.
+	handle @api {
+		reverse_proxy {args[1]}
+	}
+	handle /assets/* {
+		encode zstd gzip
+		root * {args[0]}
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	handle {
+		encode zstd gzip
+		root * {args[0]}
+		header Cache-Control no-cache
+		header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+app.{$DOMAIN} {
+	import app /srv/app api:8000
+}
+
+admin.{$DOMAIN} {
+	import app /srv/admin admin-api:8000
+}
+
+{$DOMAIN} {
+	import common
+	encode zstd gzip
+	header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+	root * /srv/website
+	file_server
+}
+
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}

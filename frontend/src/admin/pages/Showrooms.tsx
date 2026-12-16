@@ -107,7 +107,7 @@ function NewShowroom({ open, onClose }: { open: boolean; onClose: () => void }) 
   const [planCode, setPlanCode] = useState("");
 
   const create = useMutation({
-    mutationFn: () => api<ShowroomSummary>(`${A}/showrooms`, {
+    mutationFn: () => api<ShowroomSummary & { email_sent: boolean }>(`${A}/showrooms`, {
       body: { name: name.trim(), owner_email: ownerEmail.trim(), slug: slug.trim() || null, plan_code: planCode || null },
     }),
     onSuccess: (s) => {
@@ -115,7 +115,7 @@ function NewShowroom({ open, onClose }: { open: boolean; onClose: () => void }) 
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       setName(""); setSlug(""); setOwnerEmail(""); setPlanCode("");
       onClose();
-      navigate(`/showrooms/${s.id}`, { state: { created: ownerEmail.trim() } });
+      navigate(`/showrooms/${s.id}`, { state: { created: ownerEmail.trim(), emailSent: s.email_sent } });
     },
   });
 

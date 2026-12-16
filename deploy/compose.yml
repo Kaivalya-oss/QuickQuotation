@@ -1,0 +1,208 @@
+# QuickQuotation on one 2 GB server. Use server.sh, which passes the settings file; don't run this directly.
+# Each service gets only its own secrets and its own database role (backend/qq/process.py refuses anything else).
+name: quickquotation
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-app: &app
+  <<: *service
+  image: quickquotation-backend
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:
+    postgres: { condition: service_healthy }
+
+x-env: &env
+  APP_ENV: production
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_SSLMODE: require
+  SECRETS_DIR: /data/secrets
+  STORAGE_DIR: /data/storage
+
+x-mail: &mail
+  EMAIL_BACKEND: smtp
+  EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:?}
+  EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-587}
+  EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:?}
+  EMAIL_API_KEY: ${EMAIL_API_KEY:?}
+  EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:?}
+  APP_BASE_URL: https://app.${DOMAIN:?}
+
+services:
+  web:
+    <<: *service
+    image: quickquotation-web
+    build: { context: .., dockerfile: deploy/web.Dockerfile }
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:?}
+      CADDY_OPTIONS: ${CADDY_OPTIONS:-}
+    # IPv4 only: over IPv6 Docker would hide visitors' addresses, which sign-in limits need. Add no AAAA record.
+    ports:
+      - "0.0.0.0:${HTTP_PORT:-80}:80"
+      - "0.0.0.0:${HTTPS_PORT:-443}:443"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes: [certificates:/data]
+    networks: [front]
+    mem_limit: 128m
+
+  api:
+    <<: *app
+    build: ../backend
+    environment:
+      <<: [*env, *mail]
+      CONTROL_DB_USER: qq_api
+      CONTROL_DB_PASSWORD: ${API_DB_PASSWORD:?}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
+      SHOWROOM_JWT_SIGNING_KEY: ${SHOWROOM_JWT_SIGNING_KEY:?}
+    # Only the web server can reach this, so its word on the visitor's address is trusted. Searches can contain
+    # customers' names and phone numbers, so requests aren't logged.
+    command: &api_command ["uvicorn", "qq.apps:showroom_app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers",
+                           "--forwarded-allow-ips", "*", "--no-server-header", "--no-access-log"]
+    healthcheck: &api_health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      start_interval: 2s
+    volumes: ["showroom_secrets:/data/secrets:ro", "files:/data/storage"]
+    networks: [front, data]
+    mem_limit: 448m
+
+  admin-api:
+    <<: *app
+    environment:
+      <<: [*env, *mail]
+      CONTROL_DB_USER: qq_admin
+      CONTROL_DB_PASSWORD: ${ADMIN_DB_PASSWORD:?}
+      ADMIN_JWT_SIGNING_KEY: ${ADMIN_JWT_SIGNING_KEY:?}
+      ADMIN_MFA_KEY: ${ADMIN_MFA_KEY:?}
+    command: ["uvicorn", "qq.apps:admin_app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers",
+              "--forwarded-allow-ips", "*", "--no-server-header", "--no-access-log"]
+    healthcheck: *api_health
+    networks: [front, data]
+    mem_limit: 256m
+
+  jobs:
+    <<: *app
+    environment:
+      <<: [*env, *mail]
+      CONTROL_DB_USER: qq_jobs
+      CONTROL_DB_PASSWORD: ${JOBS_DB_PASSWORD:?}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
+    command: ["python", "-m", "qq.jobs.worker"]
+    volumes: ["showroom_secrets:/data/secrets:ro", "files:/data/storage"]
+    networks: [out, data]
+    mem_limit: 320m
+
+  provisioning:
+    <<: *app
+    environment:
+      <<: *env
+      CONTROL_DB_USER: qq_provisioning
+      CONTROL_DB_PASSWORD: ${PROVISIONING_DB_PASSWORD:?}
+      PROVISIONER_DB_PASSWORD: ${PROVISIONER_DB_PASSWORD:?}
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
+      SECRETS_OWNER_KEY: ${SECRETS_OWNER_KEY:?}
+    command: ["python", "-m", "qq.provisioning.worker"]
+    volumes: ["showroom_secrets:/data/secrets", "files:/data/storage"]
+    networks: [data]
+    mem_limit: 256m
+
+  # Console work as the control database's owner: migrations, first plans, creating the admin. Never left running.
+  console:
+    <<: *app
+    profiles: [console]
+    restart: "no"
+    environment:
+      <<: *env
+      CONTROL_DB_USER: qq_control
+      CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD:?}
+    networks: [out, data]
+
+  postgres:
+    <<: *service
+    image: quickquotation-db
+    build: { context: .., dockerfile: deploy/db.Dockerfile }
+    environment:
+      POSTGRES_USER: qq_superuser
+      POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?}
+      POSTGRES_DB: postgres
+      QQ_CONTROL_DATABASES: qq_control
+      QQ_CONTROL_PASSWORD: ${CONTROL_DB_PASSWORD:?}
+      QQ_PROVISIONER_PASSWORD: ${PROVISIONER_DB_PASSWORD:?}
+      QQ_API_PASSWORD: ${API_DB_PASSWORD:?}
+      QQ_ADMIN_PASSWORD: ${ADMIN_DB_PASSWORD:?}
+      QQ_JOBS_PASSWORD: ${JOBS_DB_PASSWORD:?}
+      QQ_PROVISIONING_PASSWORD: ${PROVISIONING_DB_PASSWORD:?}
+    command: ["postgres", "-c", "shared_buffers=192MB", "-c", "effective_cache_size=768MB", "-c", "max_connections=200"]
+    shm_size: 128m
+    stop_grace_period: 1m
+    healthcheck:
+      # Over TCP: during the very first start the database listens only on its socket while it sets itself up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U qq_superuser -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+      start_interval: 2s
+    volumes: [database:/var/lib/postgresql/data]
+    networks: [data]
+    mem_limit: 768m
+
+  backup:
+    <<: *service
+    image: quickquotation-db
+    init: true
+    entrypoint: ["qq-backup"]
+    command: ["loop"]
+    environment:
+      PGHOST: postgres
+      PGUSER: qq_superuser
+      PGPASSWORD: ${DB_SUPERUSER_PASSWORD:?}
+      PGSSLMODE: require
+      RESTIC_REPOSITORY: ${BACKUP_REPOSITORY:?}
+      RESTIC_PASSWORD: ${BACKUP_PASSWORD:?}
+      AWS_ACCESS_KEY_ID: ${BACKUP_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_KEY_SECRET:-}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      ALERT_TO: ${CONTACT_EMAIL:?}
+      ALERT_FROM: ${EMAIL_FROM_ADDRESS:?}
+      SMTP_HOST: ${EMAIL_SMTP_HOST:?}
+      SMTP_PORT: ${EMAIL_SMTP_PORT:-587}
+      SMTP_USER: ${EMAIL_SMTP_USER:?}
+      SMTP_PASSWORD: ${EMAIL_API_KEY:?}
+      DOMAIN: ${DOMAIN:?}
+    healthcheck:
+      test: ["CMD", "qq-backup", "healthy"]
+      interval: 5m
+      start_period: 10m
+    depends_on:
+      postgres: { condition: service_healthy }
+    volumes:
+      - showroom_secrets:/data/secrets
+      - files:/data/storage
+      - backup_state:/state
+      - ${QQ_CONFIG_DIR:?}:/data/config:ro
+    networks: [out, data]
+    mem_limit: 384m
+
+networks:
+  front:
+  out:
+  data: { internal: true }
+
+volumes:
+  database:
+  showroom_secrets:
+  files:
+  certificates:
+  backup_state:

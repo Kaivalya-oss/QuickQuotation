@@ -52,7 +52,9 @@ class Settings(BaseSettings):
     expose_invitation_token: bool = Field(False, alias="EXPOSE_INVITATION_TOKEN_IN_RESPONSE")
 
     # Sign-in throttling
-    max_failed_logins: int = Field(5, alias="MAX_FAILED_LOGINS")
+    max_failed_logins: int = Field(5, alias="MAX_FAILED_LOGINS")  # per account
+    # Per internet address. Higher, because a whole showroom (or a mobile network) shares one.
+    max_failed_logins_per_address: int = Field(30, alias="MAX_FAILED_LOGINS_PER_ADDRESS")
     lockout_minutes: int = Field(15, alias="LOCKOUT_MINUTES")
 
     # New passwords are checked against known breaches (qq/passwords.py). "off" is refused in production.

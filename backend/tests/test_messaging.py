@@ -137,3 +137,18 @@ def test_quiet_hours_are_nine_pm_to_nine_am_ist():
     assert not in_quiet_hours(utc(15, 29))   # 20:59 IST
     assert period_key(utc(18, 31)) == "2026-12" and period_key(datetime(2026, 11, 30, 18, 30, tzinfo=timezone.utc)) \
         == "2026-12"  # midnight IST on 1 Dec
+
+
+async def test_whatsapp_is_refused_clearly_until_it_is_connected(admin, showroom, monkeypatch):
+    from qq.messaging.providers import NotConfigured
+    from qq.showroom import messaging_routes
+
+    s = await messaging_showroom(admin, showroom)
+
+    def none(channel):
+        raise NotConfigured(channel)
+
+    monkeypatch.setattr(messaging_routes, "provider_for", none)
+    r = await send(showroom, s.owner, s.q["id"], "whatsapp")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "CHANNEL_NOT_AVAILABLE"
+    assert (await showroom.get(f"{Q}/{s.q['id']}/messages", headers=H(s.owner))).json()["data"] == []

@@ -92,8 +92,8 @@ async def create_invitation(body: InviteIn, caller: Caller = Depends(require_rol
     audit(session, actor_type="USER", actor_id=caller.user_id, tenant_id=tenant.id, action="MEMBER_INVITED",
           target_type="membership", target_id=membership.id, details={"role": body.role}, ip=caller.ip)
     await session.commit()
-    await mail.send(mail.invitation_mail(membership.email, tenant.name, body.role, token))
-    data = member_dict(membership)
+    sent = await mail.try_send(mail.invitation_mail(membership.email, tenant.name, body.role, token))
+    data = {**member_dict(membership), "email_sent": sent}
     if get_settings().expose_invitation_token and not get_settings().is_production:
         data["invitation_token"] = token
     return ok(data)
