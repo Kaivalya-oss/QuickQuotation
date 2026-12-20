@@ -43,14 +43,14 @@ export function Team() {
               <td>{m.full_name ?? m.email}<div className="muted small">{m.email}</div></td>
               <td>{roleLabel(m.role)}</td><td><Status value={m.status} /></td>
               <td>{m.status === "INVITED" ? `Invite expires ${day(m.invitation_expires_at)}` : day(m.joined_at)}</td>
-              <td className="actions">{manageable(m) && <>
+              <td><div className="actions">{manageable(m) && <>
                 {m.status === "ACTIVE" && <button className="link danger" onClick={() => {
                   if (confirm(`Deactivate ${m.full_name ?? m.email}? They're signed out and their open work returns to the unassigned pool.`))
                     act.mutate({ id: m.id, action: "deactivate" });
                 }}>Deactivate</button>}
                 {m.status === "DEACTIVATED" && m.user_id && <button className="link" onClick={() => act.mutate({ id: m.id, action: "reactivate" })}>Reactivate</button>}
                 {owner && m.status !== "DEACTIVATED" && <button className="link" onClick={() => setRoleFor(m)}>Change role</button>}
-              </>}</td>
+              </>}</div></td>
             </tr>
           ))}</tbody>
         </table>

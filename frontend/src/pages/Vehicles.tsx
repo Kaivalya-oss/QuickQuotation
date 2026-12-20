@@ -236,14 +236,21 @@ function UnitForm({ variants, onClose }: { variants: Variant[]; onClose: () => v
 
 function Offers() {
   const manager = useIsManager();
-  const [adding, setAdding] = useState(false);
-  const list = useQuery({ queryKey: ["offers"], queryFn: () => api<Offer[]>("/api/v1/offers") });
+  const [editing, setEditing] = useState<Offer | "new" | null>(null);
+  const [all, setAll] = useState(false); // managers can also see ended, future and switched-off offers
+  const list = useQuery({ queryKey: ["offers", all], queryFn: () => api<Offer[]>(`/api/v1/offers?active=${!all}`) });
+  const today = new Date().toISOString().slice(0, 10);
+  const state = (o: Offer) => !o.is_active ? "Switched off" : o.valid_to < today ? "Ended"
+    : o.valid_from > today ? "Starts later" : "Running";
   return (
     <section className="card">
-      {manager && <div className="toolbar"><button className="primary" onClick={() => setAdding(true)}>Add offer</button></div>}
+      {manager && <div className="toolbar">
+        <button className="primary" onClick={() => setEditing("new")}>Add offer</button>
+        <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show ended and switched-off offers</label>
+      </div>}
       {list.data?.length ? (
         <table>
-          <thead><tr><th>Offer</th><th>Discount</th><th>Valid</th><th>Applies to</th></tr></thead>
+          <thead><tr><th>Offer</th><th>Discount</th><th>Valid</th><th>Applies to</th>{all && <th>State</th>}{manager && <th />}</tr></thead>
           <tbody>
             {list.data.map((o) => (
               <tr key={o.id}>
@@ -251,28 +258,33 @@ function Offers() {
                 <td>{o.type === "PERCENTAGE" ? `${Number(o.value)}% of ex-showroom` : rupees(o.value)}</td>
                 <td>{day(o.valid_from)} – {day(o.valid_to)}</td>
                 <td>{o.applies_to_all ? "All vehicles" : `${o.variant_ids.length} vehicle(s)`}</td>
+                {all && <td>{state(o)}</td>}
+                {manager && <td className="num"><button className="link" onClick={() => setEditing(o)}>Edit</button></td>}
               </tr>
             ))}
           </tbody>
         </table>
-      ) : <Empty>{list.isLoading ? "Loading…" : "No offers running today."}</Empty>}
-      {adding && <OfferForm onClose={() => setAdding(false)} />}
+      ) : <Empty>{list.isLoading ? "Loading…" : all ? "No offers yet." : "No offers running today."}</Empty>}
+      {editing && <OfferForm offer={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </section>
   );
 }
 
-function OfferForm({ onClose }: { onClose: () => void }) {
+function OfferForm({ offer, onClose }: { offer: Offer | null; onClose: () => void }) {
   const qc = useQueryClient();
   const variants = useVariants();
   const today = new Date().toISOString().slice(0, 10);
-  const [d, setD] = useState({ title: "", type: "AMOUNT", value: "", valid_from: today, valid_to: today,
-    applies_to_all: false, variant_ids: [] as string[] });
+  const [d, setD] = useState(offer
+    ? { title: offer.title, type: offer.type as string, value: String(Number(offer.value)), valid_from: offer.valid_from,
+        valid_to: offer.valid_to, applies_to_all: offer.applies_to_all, variant_ids: offer.variant_ids, is_active: offer.is_active }
+    : { title: "", type: "AMOUNT", value: "", valid_from: today, valid_to: today, applies_to_all: false,
+        variant_ids: [] as string[], is_active: true });
   const save = useMutation({
-    mutationFn: () => api("/api/v1/offers", { body: d }),
+    mutationFn: () => offer ? api(`/api/v1/offers/${offer.id}`, { method: "PUT", body: d }) : api("/api/v1/offers", { body: d }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["offers"] }); onClose(); },
   });
   return (
-    <Modal open title="Add offer" onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
+    <Modal open title={offer ? "Edit offer" : "Add offer"} onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
       <label>Title<input value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} required /></label>
       <div className="grid-2">
         <label>Type
@@ -294,6 +306,9 @@ function OfferForm({ onClose }: { onClose: () => void }) {
           </select>
         </label>
       )}
+      {offer && <label className="check"><input type="checkbox" checked={d.is_active}
+        onChange={(e) => setD({ ...d, is_active: e.target.checked })} /> Offered (untick to switch it off)</label>}
+      {offer && <p className="muted small">Quotations already made keep the discount they were made with.</p>}
       <ErrorText error={save.error} />
     </Modal>
   );
@@ -301,36 +316,61 @@ function OfferForm({ onClose }: { onClose: () => void }) {
 
 function Accessories() {
   const manager = useIsManager();
-  const qc = useQueryClient();
-  const variants = useVariants();
-  const list = useQuery({ queryKey: ["accessories"], queryFn: () => api<Accessory[]>("/api/v1/catalog/accessories") });
-  const [d, setD] = useState({ name: "", price: "", variant_ids: [] as string[] });
-  const [open, setOpen] = useState(false);
-  const save = useMutation({
-    mutationFn: () => api("/api/v1/catalog/accessories", { body: d }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["accessories"] }); setOpen(false); setD({ name: "", price: "", variant_ids: [] }); },
-  });
+  const [editing, setEditing] = useState<Accessory | "new" | null>(null);
+  const [all, setAll] = useState(false);
+  const list = useQuery({ queryKey: ["accessories", all],
+    queryFn: () => api<Accessory[]>(`/api/v1/catalog/accessories${all ? "?include_inactive=true" : ""}`) });
   return (
     <section className="card">
-      {manager && <div className="toolbar"><button className="primary" onClick={() => setOpen(true)}>Add accessory</button></div>}
+      {manager && <div className="toolbar">
+        <button className="primary" onClick={() => setEditing("new")}>Add accessory</button>
+        <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show switched-off accessories</label>
+      </div>}
       {list.data?.length ? (
-        <table><thead><tr><th>Accessory</th><th className="num">Price</th></tr></thead>
-          <tbody>{list.data.map((a) => <tr key={a.id}><td>{a.name}</td><td className="num">{rupees(a.price)}</td></tr>)}</tbody>
+        <table><thead><tr><th>Accessory</th><th>Fits</th><th className="num">Price</th>{manager && <th />}</tr></thead>
+          <tbody>{list.data.map((a) => (
+            <tr key={a.id}>
+              <td>{a.name}{!a.is_active && <span className="muted small"> · switched off</span>}</td>
+              <td>{a.variant_ids.length} vehicle(s)</td>
+              <td className="num">{rupees(a.price)}</td>
+              {manager && <td className="num"><button className="link" onClick={() => setEditing(a)}>Edit</button></td>}
+            </tr>))}
+          </tbody>
         </table>
       ) : <Empty>{list.isLoading ? "Loading…" : "No accessories yet."}</Empty>}
-      <Modal open={open} title="Add accessory" onClose={() => setOpen(false)} busy={save.isPending} onSubmit={() => save.mutate()}>
-        <div className="grid-2">
-          <label>Name<input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} required /></label>
-          <label>Price (₹)<input inputMode="decimal" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} required /></label>
-        </div>
-        <label>Fits these vehicles
-          <select multiple size={6} value={d.variant_ids}
-            onChange={(e) => setD({ ...d, variant_ids: [...e.target.selectedOptions].map((o) => o.value) })}>
-            {variants.data?.items.map((v) => <option key={v.id} value={v.id}>{vehicleName(v)}</option>)}
-          </select>
-        </label>
-        <ErrorText error={save.error} />
-      </Modal>
+      {editing && <AccessoryForm accessory={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </section>
+  );
+}
+
+function AccessoryForm({ accessory, onClose }: { accessory: Accessory | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const variants = useVariants();
+  const [d, setD] = useState(accessory
+    ? { name: accessory.name, price: String(Number(accessory.price)), variant_ids: accessory.variant_ids, is_active: accessory.is_active }
+    : { name: "", price: "", variant_ids: [] as string[], is_active: true });
+  const save = useMutation({
+    mutationFn: () => accessory
+      ? api(`/api/v1/catalog/accessories/${accessory.id}`, { method: "PUT", body: d })
+      : api("/api/v1/catalog/accessories", { body: d }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["accessories"] }); onClose(); },
+  });
+  return (
+    <Modal open title={accessory ? "Edit accessory" : "Add accessory"} onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
+      <div className="grid-2">
+        <label>Name<input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} required /></label>
+        <label>Price (₹)<input inputMode="decimal" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} required /></label>
+      </div>
+      <label>Fits these vehicles
+        <select multiple size={6} value={d.variant_ids}
+          onChange={(e) => setD({ ...d, variant_ids: [...e.target.selectedOptions].map((o) => o.value) })}>
+          {variants.data?.items.map((v) => <option key={v.id} value={v.id}>{vehicleName(v)}</option>)}
+        </select>
+      </label>
+      {accessory && <label className="check"><input type="checkbox" checked={d.is_active}
+        onChange={(e) => setD({ ...d, is_active: e.target.checked })} /> Offered (untick to switch it off)</label>}
+      {accessory && <p className="muted small">Quotations already made keep the name and price they were made with.</p>}
+      <ErrorText error={save.error} />
+    </Modal>
   );
 }

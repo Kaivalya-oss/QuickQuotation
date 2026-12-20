@@ -13,7 +13,7 @@ export interface Variant {
   ex_showroom_price: string; insurance_price: string; rto_price: string; other_charges: string; is_active: boolean;
   model_name: string | null; brand_name: string | null;
 }
-export interface Accessory { id: string; name: string; price: string }
+export interface Accessory { id: string; name: string; price: string; is_active: boolean; variant_ids: string[] }
 export interface Offer {
   id: string; title: string; type: "AMOUNT" | "PERCENTAGE"; value: string; valid_from: string; valid_to: string;
   applies_to_all: boolean; is_active: boolean; variant_ids: string[];
@@ -36,7 +36,7 @@ export interface Quotation {
   id: string; number: string; status: QuotationStatus; version: number; payment_mode: "CASH" | "FINANCE";
   valid_until: string | null; notes: string | null;
   /** deleted: their details and PDFs are gone; only the figures are left. */
-  customer: { id: string; name: string; phone: string; deleted: boolean };
+  customer: { id: string; name: string; phone: string; email: string | null; deleted: boolean };
   created_by: string; created_at: string; updated_at: string; issued_at: string | null; accepted_at: string | null;
   primary: QuotationOption; comparison: QuotationOption | null;
 }

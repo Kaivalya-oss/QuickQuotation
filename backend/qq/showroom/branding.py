@@ -211,6 +211,29 @@ async def get_logo(logo_id: uuid.UUID, ctx: Ctx = Depends(business(*MANAGERS))):
     return Response(data, media_type="image/png", headers={"Content-Disposition": "inline; filename=logo.png"})
 
 
+@router.delete("/logo/{logo_id}")
+async def delete_logo(logo_id: uuid.UUID, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Deletes an uploaded logo for good. If the PDF settings use it, they stop showing a logo. PDFs already
+    stored keep the logo they were made with."""
+    f = await ctx.db.get(UploadedFile, logo_id, with_for_update=True)
+    if f is None or f.kind != "LOGO":
+        raise not_found("Logo")
+    row = await _row(ctx)
+    if row is not None and row.logo_file_id == logo_id:
+        await _save(ctx, {"logo_file_id": None, "show_logo": False})
+        f = await ctx.db.get(UploadedFile, logo_id, with_for_update=True)
+    key = f.object_key
+    await ctx.db.delete(f)
+    ctx.log("LOGO_DELETED", "uploaded_file", logo_id)
+    await ctx.db.commit()
+    object_store().delete(key)
+    return ok(settings_dict_out(await _row(ctx)))
+
+
+def settings_dict_out(row) -> dict:
+    return {k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in settings_dict(row).items()}
+
+
 class PreviewIn(BaseModel):
     settings: SettingsIn
     kind: str = Field("single", pattern="^(single|comparison)$")

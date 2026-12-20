@@ -65,8 +65,6 @@ export function Dashboard() {
               <span className="tile-label">Accepted ({data.financials.accepted_count})</span></div>
             <div className="tile"><span className="tile-value">{rupees(data.financials.average_issued_quotation_value)}</span>
               <span className="tile-label">Average issued quotation</span></div>
-            <div className="tile"><span className="tile-value">{rupees(data.financials.accepted_discount_total)}</span>
-              <span className="tile-label">Discounts on accepted</span></div>
           </div>
         </section>
       )}

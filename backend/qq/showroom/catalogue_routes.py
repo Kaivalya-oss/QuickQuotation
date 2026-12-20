@@ -216,14 +216,35 @@ async def remove_vehicle(variant_id: uuid.UUID, ctx: Ctx = Depends(business(OWNE
 
 # ---------- accessories ----------
 
+async def _accessory_variants(ctx: Ctx, accessory_id) -> list:
+    return list((await ctx.db.execute(select(VariantAccessory.variant_id).where(
+        VariantAccessory.accessory_id == accessory_id))).scalars())
+
+
+def accessory_dict(a: Accessory, variant_ids: list) -> dict:
+    return {"id": str(a.id), "name": a.name, "price": m(a.price), "is_active": a.is_active,
+            "variant_ids": [str(v) for v in variant_ids]}
+
+
 @router.get("/catalog/accessories")
-async def accessories(variant_id: uuid.UUID | None = None, ctx: Ctx = Depends(business(*ALL_ROLES))):
-    query = select(Accessory).where(Accessory.is_active.is_(True)).order_by(func.lower(Accessory.name))
+async def accessories(variant_id: uuid.UUID | None = None, include_inactive: bool = False,
+                      ctx: Ctx = Depends(business(*ALL_ROLES))):
+    """Switched-off accessories are listed only for managers who ask for them (to switch them back on)."""
+    query = select(Accessory).order_by(func.lower(Accessory.name))
+    if not (include_inactive and ctx.is_manager):
+        query = query.where(Accessory.is_active.is_(True))
     if variant_id:
         query = query.join(VariantAccessory, VariantAccessory.accessory_id == Accessory.id).where(
             VariantAccessory.variant_id == variant_id)
     rows = (await ctx.db.execute(query)).scalars().all()
-    return ok([{"id": str(a.id), "name": a.name, "price": m(a.price)} for a in rows])
+    return ok([accessory_dict(a, await _accessory_variants(ctx, a.id)) for a in rows])
+
+
+async def _set_accessory_variants(ctx: Ctx, a: Accessory, variant_ids: list[uuid.UUID]) -> None:
+    await ctx.db.execute(VariantAccessory.__table__.delete().where(VariantAccessory.accessory_id == a.id))
+    for vid in set(variant_ids):
+        await _variant(ctx, vid)
+        ctx.db.add(VariantAccessory(variant_id=vid, accessory_id=a.id))
 
 
 @router.post("/catalog/accessories", status_code=201)
@@ -231,12 +252,24 @@ async def add_accessory(body: AccessoryIn, ctx: Ctx = Depends(business(*MANAGERS
     a = Accessory(name=body.name.strip(), price=body.price, is_active=body.is_active)
     ctx.db.add(a)
     await ctx.db.flush()
-    for vid in set(body.variant_ids):
-        await _variant(ctx, vid)
-        ctx.db.add(VariantAccessory(variant_id=vid, accessory_id=a.id))
+    await _set_accessory_variants(ctx, a, body.variant_ids)
     ctx.log("ACCESSORY_CREATED", "accessory", a.id, a.name)
     await ctx.db.commit()
-    return ok({"id": str(a.id), "name": a.name, "price": m(a.price)})
+    return ok(accessory_dict(a, body.variant_ids))
+
+
+@router.put("/catalog/accessories/{accessory_id}")
+async def edit_accessory(accessory_id: uuid.UUID, body: AccessoryIn,
+                         ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Quotations already made keep the name and price they were made with."""
+    a = await ctx.db.get(Accessory, accessory_id, with_for_update=True)
+    if a is None:
+        raise not_found("Accessory")
+    a.name, a.price, a.is_active = body.name.strip(), body.price, body.is_active
+    await _set_accessory_variants(ctx, a, body.variant_ids)
+    ctx.log("ACCESSORY_UPDATED", "accessory", a.id, a.name)
+    await ctx.db.commit()
+    return ok(accessory_dict(a, body.variant_ids))
 
 
 # ---------- offers ----------
@@ -259,19 +292,45 @@ async def offers(variant_id: uuid.UUID | None = None, active: bool = True, ctx: 
     return ok([offer_dict(o, await _offer_variants(ctx, o.id)) for o in rows])
 
 
-@router.post("/offers", status_code=201)
-async def add_offer(body: OfferIn, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+def _check_offer(body: OfferIn) -> None:
     if body.valid_to < body.valid_from:
         raise AppError("VALIDATION_ERROR", "The offer must end on or after its start date.", 422)
     if body.type == "PERCENTAGE" and body.value > 100:
         raise AppError("VALIDATION_ERROR", "A percentage offer can't be more than 100%.", 422)
-    o = Offer(**body.model_dump(exclude={"variant_ids"}))
-    ctx.db.add(o)
-    await ctx.db.flush()
-    for vid in set(body.variant_ids):
+
+
+async def _set_offer_variants(ctx: Ctx, o: Offer, variant_ids: list[uuid.UUID]) -> None:
+    await ctx.db.execute(OfferVariant.__table__.delete().where(OfferVariant.offer_id == o.id))
+    for vid in set(variant_ids):
         await _variant(ctx, vid)
         ctx.db.add(OfferVariant(offer_id=o.id, variant_id=vid))
+
+
+@router.post("/offers", status_code=201)
+async def add_offer(body: OfferIn, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    _check_offer(body)
+    o = Offer(**body.model_dump(exclude={"variant_ids"}))
+    o.title = body.title.strip()
+    ctx.db.add(o)
+    await ctx.db.flush()
+    await _set_offer_variants(ctx, o, body.variant_ids)
     ctx.log("OFFER_CREATED", "offer", o.id, o.title)
+    await ctx.db.commit()
+    return ok(offer_dict(o, body.variant_ids))
+
+
+@router.put("/offers/{offer_id}")
+async def edit_offer(offer_id: uuid.UUID, body: OfferIn, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Quotations already made keep the discount they were made with."""
+    _check_offer(body)
+    o = await ctx.db.get(Offer, offer_id, with_for_update=True)
+    if o is None:
+        raise not_found("Offer")
+    for key, value in body.model_dump(exclude={"variant_ids"}).items():
+        setattr(o, key, value)
+    o.title = body.title.strip()
+    await _set_offer_variants(ctx, o, body.variant_ids)
+    ctx.log("OFFER_UPDATED", "offer", o.id, o.title)
     await ctx.db.commit()
     return ok(offer_dict(o, body.variant_ids))
 

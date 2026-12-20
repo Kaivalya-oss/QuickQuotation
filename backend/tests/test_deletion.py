@@ -106,7 +106,7 @@ async def test_deleting_a_customer_leaves_no_trace(admin, showroom):
     # The showroom's own figures stay, and their history still checks out.
     sale = (await showroom.get(f"{Q}/{s.sale['id']}", headers=o)).json()["data"]
     assert sale["status"] == "ACCEPTED" and sale["customer"] == {
-        "id": s.buyer["id"], "name": "Deleted customer", "phone": "", "deleted": True}
+        "id": s.buyer["id"], "name": "Deleted customer", "phone": "", "email": None, "deleted": True}
     other = (await showroom.get(f"{Q}/{s.q['id']}", headers=o)).json()["data"]
     assert other["status"] == "CANCELLED"
     for q in (s.sale, s.q):

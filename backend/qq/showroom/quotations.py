@@ -124,7 +124,7 @@ async def _view(ctx: Ctx, quote: Quotation, response: Response | None = None) ->
     return {"id": str(quote.id), "number": quote.quotation_number, "status": quote.status, "version": quote.version,
             "payment_mode": quote.payment_mode, "valid_until": quote.valid_until, "notes": quote.notes,
             "customer": {"id": str(customer.id), "name": customer.name, "phone": customer.phone,
-                         "deleted": customer.deleted_at is not None},
+                         "email": customer.email, "deleted": customer.deleted_at is not None},
             "created_by": str(quote.created_by_membership_id), "created_at": quote.created_at,
             "updated_at": quote.updated_at, "issued_at": quote.issued_at, "accepted_at": quote.accepted_at,
             "primary": state["options"][0], "comparison": state["options"][1] if len(state["options"]) > 1 else None}

@@ -269,10 +269,12 @@ function SendDialog({ quote, channel, onClose, onDone }: {
 }) {
   const [key] = useState(newKey); // one key per dialog: a double click can't send twice
   const [email, setEmail] = useState("");
+  const saved = quote.customer.email;
+  const [other, setOther] = useState(!saved); // no address on file: ask for one
   const [sent, setSent] = useState<Message | null>(null);
   const send = useMutation({
     mutationFn: () => api<Message>(`/api/v1/quotations/${quote.id}/send-${channel}`, {
-      headers: { "Idempotency-Key": key }, body: channel === "email" && email ? { email } : {},
+      headers: { "Idempotency-Key": key }, body: channel === "email" && other && email ? { email } : {},
     }),
     onSuccess: (m) => { setSent(m); onDone(); },
   });
@@ -284,9 +286,16 @@ function SendDialog({ quote, channel, onClose, onDone }: {
       ) : (
         <>
           <p>The stored PDF of this quotation (version {quote.version}) goes to {quote.customer.name}.</p>
-          {channel === "email" && (
-            <label>Send to a different address (optional)
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Customer's email" />
+          {channel === "email" && !other && (
+            <p>To: <strong>{saved}</strong>{" "}
+              <button type="button" className="link" onClick={() => setOther(true)}>Change</button></p>
+          )}
+          {channel === "email" && other && (
+            <label>{saved ? "Send to a different address" : "Customer's email address"}
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required={!saved}
+                autoFocus placeholder="name@example.com" />
+              {saved && <button type="button" className="link small" onClick={() => { setOther(false); setEmail(""); }}>
+                Use {saved}</button>}
             </label>
           )}
           {channel === "whatsapp" && <p className="muted small">Needs the customer's recorded WhatsApp consent.</p>}

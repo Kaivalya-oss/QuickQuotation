@@ -73,6 +73,11 @@ function Branding() {
       return api<{ logo_id: string }>("/api/v1/showroom/pdf-settings/logo", { body: f }); },
     onSuccess: (r) => setS({ ...s!, logo_file_id: r.logo_id, show_logo: true }),
   });
+  // Deleting keeps any other unsaved changes on screen; the server has already stopped using the logo.
+  const removeLogo = useMutation({
+    mutationFn: (id: string) => api(`/api/v1/showroom/pdf-settings/logo/${id}`, { method: "DELETE" }),
+    onSuccess: () => setS({ ...s!, logo_file_id: null, show_logo: false }),
+  });
   const restore = useMutation({
     mutationFn: (preset: string) => api<BrandSettings>("/api/v1/showroom/pdf-settings/restore-default", { body: { preset } }),
     onSuccess: (r) => { setS(r); qc.invalidateQueries({ queryKey: ["pdf-settings"] }); },
@@ -99,6 +104,9 @@ function Branding() {
           <label className="check"><input type="file" accept="image/png,image/jpeg"
             onChange={(e) => e.target.files?.[0] && upload.mutate(e.target.files[0])} /></label>
           {s.logo_file_id && <label className="check"><input type="checkbox" checked={s.show_logo} onChange={set("show_logo")} /> Show logo</label>}
+          {s.logo_file_id && <button type="button" className="link danger" disabled={removeLogo.isPending}
+            onClick={() => { if (confirm("Delete this logo? New PDFs won't show a logo. PDFs already made keep theirs.")) removeLogo.mutate(s.logo_file_id!); }}>
+            Delete logo</button>}
         </div>
         <p className="muted small">PNG or JPEG up to 1 MB. Uploading doesn't change anything until you save.</p>
       </section>
@@ -122,7 +130,7 @@ function Branding() {
         {!advanced && info.data.not_applied.length > 0 && (
           <p className="muted small">Saved advanced options aren't printed on your current plan.</p>)}
       </section>
-      <ErrorText error={save.error ?? preview.error ?? upload.error ?? restore.error} />
+      <ErrorText error={save.error ?? preview.error ?? upload.error ?? restore.error ?? removeLogo.error} />
       {saved && <p className="success">Saved. New PDFs use these settings; PDFs already made don't change.</p>}
       <div className="actions">
         <button className="primary" type="submit" disabled={save.isPending}>Save</button>
