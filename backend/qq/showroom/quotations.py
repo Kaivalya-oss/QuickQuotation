@@ -8,7 +8,7 @@ A quotation whose stored history fails its integrity check can't be viewed, prin
 (500 AUDIT_INTEGRITY_COMPROMISED); its history stays readable so the problem can be investigated.
 """
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, Response
@@ -65,6 +65,11 @@ class QuotationIn(BaseModel):
     valid_until: Day | None = None
     notes: str | None = Field(None, max_length=2000)
     change_reason: str | None = Field(None, max_length=500)
+    # Used when creating only: the lead to add this quotation to (else found or started automatically),
+    # and an optional call-back and test ride to book on that lead.
+    lead_id: uuid.UUID | None = None
+    call_back_at: datetime | None = None
+    test_ride_at: datetime | None = None
 
     @model_validator(mode="after")
     def _distinct(self):
@@ -200,8 +205,12 @@ async def create(body: QuotationIn, response: Response, ctx: Ctx = Depends(busin
     await _replace_options(ctx, quote, body.option_requests())
     await ctx.touch_profile()
     await record(ctx, quote, "CREATE")
+    from qq.showroom.quotation_lead import attach
+
+    lead = await attach(ctx, quote, body.variant_id, lead_id=body.lead_id, call_back_at=body.call_back_at,
+                        test_ride_at=body.test_ride_at)
     await ctx.db.commit()
-    return ok(await _view(ctx, quote, response))
+    return ok({**await _view(ctx, quote, response), "lead": lead})
 
 
 @router.get("")
@@ -312,6 +321,9 @@ async def change_status(quotation_id: uuid.UUID, body: StatusIn, response: Respo
         await snapshot(ctx, quote, "ACCEPTANCE")
         doc = await stored_document(ctx, quote, "MANUAL_PRINT")
         quote.accepted_document_id = doc.id
+        from qq.showroom.quotation_lead import book_leads
+
+        await book_leads(ctx, quote)
     await ctx.db.commit()
     return ok(await _view(ctx, quote, response))
 

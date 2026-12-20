@@ -32,6 +32,10 @@ export interface QuotationOption {
   government_discount: DiscountValue; company_discount: DiscountValue; total_discount: string; final_price: string;
 }
 export type QuotationStatus = "DRAFT" | "ISSUED" | "SENT" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "CANCELLED";
+/** Returned when a quotation is created: the lead it was added to (found or started) and anything booked on it. */
+export interface QuotationLead {
+  id: string; created: boolean; status: string; follow_up_id: string | null; test_ride_id: string | null;
+}
 export interface Quotation {
   id: string; number: string; status: QuotationStatus; version: number; payment_mode: "CASH" | "FINANCE";
   valid_until: string | null; notes: string | null;

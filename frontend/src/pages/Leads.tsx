@@ -133,6 +133,7 @@ export function LeadDetail() {
         {manager && open && <button onClick={() => setDialog("assign")}>Assign</button>}
         {canWork && open && <button onClick={() => setDialog("follow-up")}>Schedule follow-up</button>}
         {canWork && open && <button onClick={() => setDialog("ride")}>Book test ride</button>}
+        {canWork && open && <Link className="button" to={`/quotations/new?lead=${l.id}&customer=${l.customer.id}`}>New quotation</Link>}
         {canWork && <button onClick={() => setDialog("quote")}>Link quotation</button>}
       </PageHeader>
       <section className="card">

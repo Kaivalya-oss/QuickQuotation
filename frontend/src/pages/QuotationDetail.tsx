@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { HistoryEvent, Message, Quotation, QuotationDocument, QuotationOption, QuotationStatus } from "../api/types";
+import type { HistoryEvent, Message, Quotation, QuotationDocument, QuotationLead, QuotationOption, QuotationStatus } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { day, rupees, titleCase, when } from "../components/format";
 import { Empty, ErrorText, Modal, PageHeader, Status, download, newKey, openPdf } from "../components/ui";
@@ -21,6 +21,8 @@ export function QuotationDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { session } = useAuth();
+  // Just created: say which lead it went to and what was booked.
+  const justMade = (useLocation().state as { lead?: QuotationLead } | null)?.lead;
   const [tab, setTab] = useState<"pricing" | "history" | "documents" | "messages">("pricing");
   const [dialog, setDialog] = useState<"discounts" | "email" | "whatsapp" | null>(null);
   const q = useQuery({ queryKey: ["quotation", id], queryFn: () => api<Quotation>(`/api/v1/quotations/${id}`) });
@@ -68,6 +70,13 @@ export function QuotationDetail() {
           </button>
         ))}
       </PageHeader>
+      {justMade && (
+        <p className="card success" role="status">
+          {justMade.created ? "A new lead was started" : "Added to the customer's lead"}
+          {justMade.follow_up_id && ", with a call-back booked"}{justMade.test_ride_id && (justMade.follow_up_id ? " and a test ride" : ", with a test ride booked")}.{" "}
+          <Link to={`/leads/${justMade.id}`}>Open the lead</Link>
+        </p>
+      )}
       {gone && <p className="card muted">This customer was deleted, and the quotation's PDFs with them. The figures are kept for your records.</p>}
       <ErrorText error={status.error ?? pdf.error} />
       <section className="card">

@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Page } from "../api/client";
-import type { Accessory, Customer, Offer, Quotation } from "../api/types";
+import type { Accessory, Customer, Offer, Quotation, QuotationLead } from "../api/types";
 import { day, rupees } from "../components/format";
 import { Empty, ErrorText, PageHeader, Pager, Status } from "../components/ui";
 
@@ -65,8 +65,16 @@ const emptyOption = (): OptionDraft => ({ variant_id: "", accessory_ids: [], off
 export function QuotationNew() {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  // Opened from a lead: /quotations/new?lead=…&customer=… adds the quotation to that lead.
+  const [params] = useSearchParams();
+  const fromLead = params.get("lead");
+  const fromCustomer = useQuery({
+    queryKey: ["customer", params.get("customer")], enabled: !!params.get("customer"),
+    queryFn: () => api<Customer>(`/api/v1/customers/${params.get("customer")}`),
+  });
   // The customer saved by this form (kept if the quotation then fails, so a retry doesn't duplicate it).
-  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [picked, setCustomer] = useState<Customer | null>(null);
+  const customer = picked ?? fromCustomer.data ?? null;
   const [newCustomer, setNewCustomer] = useState({ name: "", phone: "", email: "", city: "", whatsapp_consent: false });
   // Once a full 10-digit mobile number is typed, look it up: if that customer exists, use them.
   const digits = newCustomer.phone.replace(/\D/g, "").slice(-10);
@@ -83,6 +91,9 @@ export function QuotationNew() {
   const [paymentMode, setPaymentMode] = useState<"CASH" | "FINANCE">("CASH");
   const [validUntil, setValidUntil] = useState("");
   const [notes, setNotes] = useState("");
+  const [callBack, setCallBack] = useState("");
+  const [testRide, setTestRide] = useState("");
+  const iso = (local: string) => (local ? new Date(local).toISOString() : null);
 
   const create = useMutation({
     mutationFn: async () => {
@@ -95,7 +106,7 @@ export function QuotationNew() {
         setCustomer(target);
         qc.invalidateQueries({ queryKey: ["customers"] });
       }
-      return api<Quotation>("/api/v1/quotations", { body: {
+      return api<Quotation & { lead: QuotationLead }>("/api/v1/quotations", { body: {
       customer_id: target.id, variant_id: main.variant_id, accessory_ids: main.accessory_ids,
       offer_id: main.offer_id || null, government_discount: main.government, company_discount: main.company,
       compare_variant_id: compare?.variant_id || null, compare_accessory_ids: compare?.accessory_ids ?? [],
@@ -104,9 +115,13 @@ export function QuotationNew() {
       compare_company_discount: compare ? compare.company : null,
       custom_items: custom.filter((c) => c.label && c.amount), payment_mode: paymentMode,
       valid_until: validUntil || null, notes: notes || null,
+      lead_id: fromLead, call_back_at: iso(callBack), test_ride_at: iso(testRide),
     } });
     },
-    onSuccess: (q) => { qc.invalidateQueries({ queryKey: ["quotations"] }); navigate(`/quotations/${q.id}`); },
+    onSuccess: (q) => {
+      ["quotations", "leads", "lead", "follow-ups", "test-rides"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      navigate(`/quotations/${q.id}`, { state: { lead: q.lead } });
+    },
   });
   const customerReady = !!existing || (!!newCustomer.name.trim() && digits.length === 10);
   const setNew = (k: keyof typeof newCustomer) => (e: { target: { value: string; checked?: boolean; type?: string } }) =>
@@ -120,13 +135,13 @@ export function QuotationNew() {
           <h2>Customer</h2>
           {existing ? (
             <div className="existing-customer" role="status">
-              <span className="status green">{customer && !match ? "New customer saved" : "Existing customer"}</span>
+              <span className="status green">{picked && !match ? "New customer saved" : "Existing customer"}</span>
               <p><strong>{existing.name}</strong> · {existing.phone}{existing.email ? ` · ${existing.email}` : ""}
                 {existing.city ? ` · ${existing.city}` : ""}</p>
               <p className="muted small">This quotation will be for them.{" "}
-                <button type="button" className="link" onClick={() => {
+                {!fromLead && <button type="button" className="link" onClick={() => {
                   setCustomer(null); setNewCustomer({ ...newCustomer, phone: "" });
-                }}>Not them? Change the number</button></p>
+                }}>Not them? Change the number</button>}</p>
             </div>
           ) : (
             <>
@@ -183,6 +198,18 @@ export function QuotationNew() {
               + Add item</button>
           </div>
           <label>Notes<textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        </section>
+
+        <section className="card stack">
+          <h2>Next steps <span className="muted small">(optional)</span></h2>
+          <div className="grid-2">
+            <label>Call back on<input type="datetime-local" value={callBack} onChange={(e) => setCallBack(e.target.value)} /></label>
+            <label>Test ride on<input type="datetime-local" value={testRide} onChange={(e) => setTestRide(e.target.value)} /></label>
+          </div>
+          <p className="muted small">
+            {fromLead ? "The quotation is added to the lead you came from."
+              : "The quotation is added to this customer's open lead, or a new lead is started for you."}
+            {" "}A call-back or test ride is booked on that lead{testRide ? " for the vehicle above" : ""}.</p>
         </section>
         <ErrorText error={create.error} />
         <div className="actions">

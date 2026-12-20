@@ -34,7 +34,8 @@ def money_keys(obj, path="") -> list:
 
 async def busy_showroom(admin, showroom, tok=None):
     """sp1: two customers, two quotations (one accepted), a completed follow-up, a completed ride, a lost lead.
-    sp2: one quotation."""
+    sp2: one quotation. Quotations start leads: sp1's two share one lead, booked when q1 is accepted; sp2's
+    quotation starts a CONTACTED lead."""
     s = await team(admin, showroom, tok)
     s.c1 = (await showroom.post(f"{B}/customers", headers=H(s.sp1["tok"]),
                                 json={"name": "=HYPERLINK(\"x\")", "phone": "9855555555"})).json()["data"]
@@ -80,7 +81,7 @@ async def test_dashboard_figures_are_scoped(admin, showroom):
     assert owner["counts"]["quotations"] == 3 and sp1["counts"]["quotations"] == 2 and sp2["counts"]["quotations"] == 1
     assert sp1["quotations_by_status"] == {"ACCEPTED": 1, "ISSUED": 1}
     assert sp2["quotations_by_status"] == {"DRAFT": 1}
-    assert sp1["leads_by_status"] == {"LOST": 1} and sp2["leads_by_status"] == {}
+    assert sp1["leads_by_status"] == {"BOOKED": 1, "LOST": 1} and sp2["leads_by_status"] == {"CONTACTED": 1}
     assert sp2["counts"]["customers"] == 1
     from qq.showroom.reports import ist_today
 
@@ -100,7 +101,7 @@ async def test_salesperson_activity_report(admin, showroom):
     assert (sp1["customers_created"], sp1["quotations_created"], sp1["quotations_issued"],
             sp1["quotations_accepted"]) == (1, 2, 2, 1)
     assert (sp1["leads_created"], sp1["leads_lost"], sp1["follow_ups_completed"], sp1["test_rides_completed"]) == \
-        (1, 1, 1, 1)
+        (2, 1, 1, 1)  # one lead started by the quotations, one added by hand
     assert rows[s.sp2["mid"]]["quotations_created"] == 1 and rows[s.sp2["mid"]]["leads_lost"] == 0
     assert money_keys(head) == []
     # A Salesperson sees only their own row.
@@ -141,7 +142,7 @@ async def test_exports_are_scoped_and_formula_safe(admin, showroom):
     assert len(act) == 2 and act[1][0] == "Staff" and act[1][1] == "SALESPERSON"
     assert len(read_csv((await showroom.get(f"{B}/reports/daily-export", headers=H(s.owner))).content)) == 4
     leads = read_csv((await showroom.get(f"{B}/reports/leads/export", headers=H(s.sp2["tok"]))).content)
-    assert len(leads) == 1  # sp2 holds no leads
+    assert len(leads) == 2 and leads[1][1] == "CONTACTED"  # sp2 holds only the lead their quotation started
     # Errors stay JSON.
     r = await showroom.get(f"{url}?format=pdf", headers=H(s.owner))
     assert r.status_code == 422 and r.json()["success"] is False
