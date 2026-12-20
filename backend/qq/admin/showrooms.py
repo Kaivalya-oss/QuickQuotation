@@ -2,23 +2,23 @@
 data or any database credential."""
 import math
 import uuid
-from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq import mail
+from qq.types import Moment, Text
 from qq.admin.auth import AdminContext, current_admin
 from qq.control.audit import audit
 from qq.control.db import control_session
 from qq.control.entitlements import CATALOGUE, Kind, never_paid, resolve, validate_grants
 from qq.control.models import (Plan, PlanEntitlement, PlatformAuditLog, Subscription, SubscriptionEvent, Tenant,
                                TenantDatabase, TenantMembership, UserAccount)
-from qq.control.team import invite, lock_tenant, member_dict, refresh_activation, slugify, staff_usage
+from qq.control.team import invite, member_dict, refresh_activation, slugify, staff_usage
 from qq.errors import AppError, conflict, not_found, ok
 from qq.provisioning.worker import names_for, retry
 from qq.secrets_store import owner_secret_store, secret_store
@@ -30,10 +30,10 @@ router = APIRouter(dependencies=[Depends(current_admin)])
 # ---------- schemas ----------
 
 class ShowroomIn(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
+    name: Text(120, min_length=2)
     slug: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$")
     owner_email: EmailStr
-    plan_code: str | None = None
+    plan_code: str | None = Field(None, max_length=40)
 
 
 class ReasonIn(BaseModel):
@@ -46,13 +46,13 @@ class OwnerInviteIn(BaseModel):
 
 class PlanIn(BaseModel):
     code: str = Field(pattern=r"^[A-Z][A-Z0-9_]{1,39}$")
-    name: str = Field(min_length=2, max_length=100)
+    name: Text(100, min_length=2)
     price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     description: str | None = Field(None, max_length=1000)
 
 
 class PlanPatch(BaseModel):
-    name: str | None = Field(None, min_length=2, max_length=100)
+    name: Text(100, min_length=2) | None = None
     price: Decimal | None = Field(None, ge=0, max_digits=12, decimal_places=2)
     description: str | None = Field(None, max_length=1000)
     is_active: bool | None = None
@@ -63,13 +63,13 @@ class EntitlementsIn(BaseModel):
 
 
 class AssignPlanIn(BaseModel):
-    plan_code: str
+    plan_code: str = Field(max_length=40)
 
 
 class SubscriptionStatusIn(BaseModel):
     status: str = Field(pattern=r"^(PENDING|ACTIVE|PAST_DUE|GRACE|CANCELLED)$")
-    current_period_end: datetime | None = None
-    grace_until: datetime | None = None
+    current_period_end: Moment | None = None
+    grace_until: Moment | None = None
     reason: str | None = Field(None, max_length=500)
 
 
@@ -81,7 +81,11 @@ def _page(items: list, total: int, page: int, page_size: int) -> dict:
 
 
 async def find_tenant(session: AsyncSession, tenant_id: uuid.UUID, lock: bool = False) -> Tenant:
-    tenant = await (lock_tenant(session, tenant_id) if lock else session.get(Tenant, tenant_id))
+    if lock:  # row-locked, as lock_tenant does, but a missing showroom is "not found" rather than a crash
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id).with_for_update()))\
+            .scalar_one_or_none()
+    else:
+        tenant = await session.get(Tenant, tenant_id)
     if tenant is None:
         raise not_found("Showroom")
     return tenant
@@ -119,6 +123,10 @@ def _sub_event(session, tenant_id, kind, old, new, actor: AdminContext, reason=N
 
 # ---------- dashboard and activity ----------
 
+NO_PLAN = "NO_PLAN"
+_NO_PLAN = and_(Subscription.id.is_(None), Tenant.status != "CLOSED")
+
+
 @router.get("/dashboard")
 async def dashboard(session: AsyncSession = Depends(control_session)):
     by_status = dict((await session.execute(select(Tenant.status, func.count()).group_by(Tenant.status))).tuples().all())
@@ -128,12 +136,17 @@ async def dashboard(session: AsyncSession = Depends(control_session)):
                 .tuples().all())
     plans = dict((await session.execute(select(Subscription.plan_code, func.count()).group_by(Subscription.plan_code)))
                  .tuples().all())
+    # Showrooms created with "Choose later" have no subscription record until a plan is assigned.
+    no_plan = (await session.execute(select(func.count()).select_from(Tenant).outerjoin(
+        Subscription, Subscription.tenant_id == Tenant.id).where(_NO_PLAN))).scalar_one()
+    if no_plan:
+        subs[NO_PLAN] = no_plan
     return ok({"showrooms": {"total": sum(by_status.values()), "by_status": by_status, "provisioning_failed": failed},
                "subscriptions": {"by_status": subs, "by_plan": plans}})
 
 
 @router.get("/activity")
-async def activity(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+async def activity(page: int = Query(1, ge=1, le=100_000), page_size: int = Query(20, ge=1, le=100),
                    session: AsyncSession = Depends(control_session)):
     total = (await session.execute(select(func.count()).select_from(PlatformAuditLog))).scalar_one()
     rows = (await session.execute(select(PlatformAuditLog, Tenant.name)
@@ -150,7 +163,7 @@ async def activity(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, 
 
 @router.get("/showrooms")
 async def list_showrooms(status: str | None = None, search: str | None = Query(None, max_length=100),
-                         page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                         page: int = Query(1, ge=1, le=100_000), page_size: int = Query(20, ge=1, le=100),
                          session: AsyncSession = Depends(control_session)):
     query = select(Tenant)
     if status:
@@ -340,16 +353,22 @@ async def put_entitlements(code: str, body: EntitlementsIn, ctx: AdminContext = 
 # ---------- subscriptions ----------
 
 @router.get("/subscriptions")
-async def list_subscriptions(status: str | None = None, page: int = Query(1, ge=1),
+async def list_subscriptions(status: str | None = None, page: int = Query(1, ge=1, le=100_000),
                              page_size: int = Query(20, ge=1, le=100), session: AsyncSession = Depends(control_session)):
-    query = select(Subscription, Tenant.name, Tenant.trial_ends_at).join(Tenant, Tenant.id == Subscription.tenant_id)
-    if status:
+    # Every subscription, plus open showrooms that have no plan yet (they're on the trial or about to be).
+    query = (select(Tenant.id, Tenant.name, Tenant.trial_ends_at, Subscription)
+             .outerjoin(Subscription, Subscription.tenant_id == Tenant.id)
+             .where(or_(Subscription.id.is_not(None), _NO_PLAN)))
+    if status == NO_PLAN:
+        query = query.where(_NO_PLAN)
+    elif status:
         query = query.where(Subscription.status == status)
     total = (await session.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     rows = (await session.execute(query.order_by(Tenant.name).offset((page - 1) * page_size).limit(page_size))).tuples()
-    return ok(_page([{"tenant_id": str(s.tenant_id), "showroom": n, "plan_code": s.plan_code, "status": s.status,
-                      "current_period_end": s.current_period_end, "grace_until": s.grace_until,
-                      "trial_ends_at": t if never_paid(s) else None} for s, n, t in rows],
+    return ok(_page([{"tenant_id": str(tid), "showroom": n, "plan_code": s.plan_code if s else None,
+                      "status": s.status if s else None,
+                      "current_period_end": s.current_period_end if s else None, "grace_until": s.grace_until if s else None,
+                      "trial_ends_at": t if never_paid(s) else None} for tid, n, t, s in rows],
                     total, page, page_size))
 
 

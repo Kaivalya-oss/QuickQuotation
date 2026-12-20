@@ -123,3 +123,12 @@ async def test_a_requested_ride_can_be_completed_directly(admin, showroom):
     assert r.status_code == 200 and r.json()["data"]["status"] == "COMPLETED"
     hist = [h["action"] for h in (await showroom.get(f"{T}/{t['id']}/history", headers=H(s.owner))).json()["data"]]
     assert hist == ["TEST_RIDE_SCHEDULED", "TEST_RIDE_COMPLETED"]
+
+
+async def test_rides_say_who_they_are_with(admin, showroom):
+    s = await team(admin, showroom)
+    t = await ride(showroom, s.owner, s, assigned_to=s.sp1["mid"])
+    card = {"id": s.customer["id"], "name": s.customer["name"], "phone": s.customer["phone"], "deleted": False}
+    assert t["customer"] == card
+    assert (await showroom.get(f"{T}/{t['id']}", headers=H(s.sp1["tok"]))).json()["data"]["customer"] == card
+    assert [x["customer"] for x in (await showroom.get(T, headers=H(s.sp1["tok"]))).json()["data"]["items"]] == [card]

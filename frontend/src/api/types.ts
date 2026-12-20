@@ -67,11 +67,15 @@ export interface FollowUp {
   scheduled_at: string; assigned_to: string | null; notes: string | null; outcome: string | null;
   next_action: string | null; completed_at: string | null; closed_reason: string | null; overdue: boolean;
   rescheduled_from: string | null; rescheduled_to: string | null;
+  /** Who it is with; null only if the customer row is gone. */
+  customer: { id: string; name: string; phone: string; deleted: boolean } | null;
 }
 export interface TestRide {
   id: string; customer_id: string; lead_id: string | null; variant_id: string; assigned_to: string | null;
   status: "REQUESTED" | "CONFIRMED" | "COMPLETED" | "CANCELLED"; version: number; scheduled_at: string;
   notes: string | null; outcome: string | null; completed_at: string | null; cancelled_reason: string | null;
+  /** Who it is with; null only if the customer row is gone. */
+  customer: { id: string; name: string; phone: string; deleted: boolean } | null;
 }
 export interface Member {
   id: string; user_id: string | null; email: string; full_name: string | null; role: "OWNER" | "HEAD_OF_SALES" |

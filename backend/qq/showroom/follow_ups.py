@@ -11,10 +11,11 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 
+from qq.types import Moment, Text
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES, MANAGERS
-from qq.showroom.crm_common import activity, check_version, get_lead, may_work_on, touch
+from qq.showroom.crm_common import activity, add_customers, check_version, get_lead, may_work_on, touch
 from qq.showroom.deps import Ctx, Paging, business
 from qq.showroom.leads import FINAL as LEAD_FINAL
 from qq.showroom.leads import activity_dict
@@ -26,20 +27,20 @@ TYPE_PATTERN = "^(" + "|".join(FOLLOW_UP_TYPES) + ")$"
 
 class FollowUpIn(BaseModel):
     lead_id: uuid.UUID
-    scheduled_at: datetime
+    scheduled_at: Moment
     type: str = Field(pattern=TYPE_PATTERN)
     notes: str | None = Field(None, max_length=2000)
     assigned_to: uuid.UUID | None = None
 
 
 class NextFollowUp(BaseModel):
-    scheduled_at: datetime
+    scheduled_at: Moment
     type: str = Field(pattern=TYPE_PATTERN)
     notes: str | None = Field(None, max_length=2000)
 
 
 class CompleteIn(BaseModel):
-    outcome: str = Field(min_length=1, max_length=2000)
+    outcome: Text(2000)
     next_action: str | None = Field(None, max_length=1000)
     next_follow_up: NextFollowUp | None = None
 
@@ -53,7 +54,7 @@ class AssignIn(BaseModel):
 
 
 class RescheduleIn(BaseModel):
-    scheduled_at: datetime
+    scheduled_at: Moment
     reason: str | None = Field(None, max_length=1000)
 
 
@@ -61,6 +62,10 @@ def _aware(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         raise AppError("VALIDATION_ERROR", "Times must include a timezone offset.", 422)
     return dt
+
+
+async def _out(ctx: Ctx, f, response: Response | None = None) -> dict:
+    return (await add_customers(ctx.db, [fu_dict(f, response)]))[0]
 
 
 def fu_dict(f: FollowUp, response: Response | None = None) -> dict:
@@ -155,7 +160,9 @@ async def list_follow_ups(lead_id: uuid.UUID | None = None, status: str | None =
                             and_(FollowUp.scheduled_at >= start, FollowUp.scheduled_at < start + timedelta(days=1)))
     elif due == "upcoming":
         query = query.where(FollowUp.status == "SCHEDULED", FollowUp.scheduled_at >= current)
-    return ok(await paging.run(ctx.db, query, fu_dict))
+    page = await paging.run(ctx.db, query, fu_dict)
+    await add_customers(ctx.db, page["items"])
+    return ok(page)
 
 
 @router.post("", status_code=201)
@@ -164,12 +171,12 @@ async def schedule(body: FollowUpIn, response: Response, ctx: Ctx = Depends(busi
     assignee = await _assignee(ctx, body.assigned_to, lead)
     f = await _schedule(ctx, lead, when=body.scheduled_at, type_=body.type, notes=body.notes, assignee=assignee)
     await ctx.db.commit()
-    return ok(fu_dict(f, response))
+    return ok(await _out(ctx, f, response))
 
 
 @router.get("/{follow_up_id}")
 async def get_one(follow_up_id: uuid.UUID, response: Response, ctx: Ctx = Depends(business(*ALL_ROLES))):
-    return ok(fu_dict(await _get(ctx, follow_up_id), response))
+    return ok(await _out(ctx, await _get(ctx, follow_up_id), response))
 
 
 @router.post("/{follow_up_id}/complete")
@@ -190,7 +197,7 @@ async def complete(follow_up_id: uuid.UUID, body: CompleteIn, response: Response
         nxt = await _schedule(ctx, lead, when=body.next_follow_up.scheduled_at, type_=body.next_follow_up.type,
                               notes=body.next_follow_up.notes, assignee=f.assigned_to_membership_id)
     await ctx.db.commit()
-    return ok({**fu_dict(f, response), "next_follow_up": fu_dict(nxt) if nxt else None})
+    return ok({**await _out(ctx, f, response), "next_follow_up": await _out(ctx, nxt) if nxt else None})
 
 
 @router.post("/{follow_up_id}/cancel")
@@ -203,7 +210,7 @@ async def cancel(follow_up_id: uuid.UUID, body: ReasonIn, response: Response, if
     activity(ctx, subject_type="FOLLOW_UP", subject_id=f.id, lead_id=f.lead_id, action="FOLLOW_UP_CANCELLED",
              details={"reason": body.reason})
     await ctx.db.commit()
-    return ok(fu_dict(f, response))
+    return ok(await _out(ctx, f, response))
 
 
 @router.post("/{follow_up_id}/reschedule", status_code=201)
@@ -223,7 +230,7 @@ async def reschedule(follow_up_id: uuid.UUID, body: RescheduleIn, response: Resp
              details={"from": f.scheduled_at.isoformat(), "to": new.scheduled_at.isoformat(),
                       "new_follow_up_id": str(new.id), "reason": body.reason})
     await ctx.db.commit()
-    return ok({"previous": fu_dict(f), "follow_up": fu_dict(new, response)})
+    return ok({"previous": await _out(ctx, f), "follow_up": await _out(ctx, new, response)})
 
 
 @router.post("/{follow_up_id}/missed")
@@ -239,7 +246,7 @@ async def mark_missed(follow_up_id: uuid.UUID, body: ReasonIn, response: Respons
     activity(ctx, subject_type="FOLLOW_UP", subject_id=f.id, lead_id=f.lead_id, action="FOLLOW_UP_MISSED",
              details={"reason": body.reason, "by": "staff"})
     await ctx.db.commit()
-    return ok(fu_dict(f, response))
+    return ok(await _out(ctx, f, response))
 
 
 @router.put("/{follow_up_id}/assign")
@@ -256,7 +263,7 @@ async def assign(follow_up_id: uuid.UUID, body: AssignIn, response: Response, if
                  details={"from": str(old) if old else None, "to": str(body.assigned_to)})
         await _after_schedule(ctx, f)
         await ctx.db.commit()
-    return ok(fu_dict(f, response))
+    return ok(await _out(ctx, f, response))
 
 
 @router.get("/{follow_up_id}/history")

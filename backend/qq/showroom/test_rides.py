@@ -7,16 +7,17 @@ test ride should move its lead's status. Visibility and change rights follow fol
 all; a Salesperson sees rides assigned to them or on leads assigned to them, and changes only their own.
 """
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 
+from qq.types import Day, Moment, Text
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES, MANAGERS
-from qq.showroom.crm_common import activity, check_version, get_lead, may_work_on, touch
+from qq.showroom.crm_common import activity, add_customers, check_version, get_lead, may_work_on, touch
 from qq.showroom.customers import get_visible
 from qq.showroom.deps import Ctx, Paging, business
 from qq.showroom.leads import FINAL as LEAD_FINAL
@@ -36,7 +37,7 @@ IST = timedelta(hours=5, minutes=30)
 class RideIn(BaseModel):
     customer_id: uuid.UUID
     variant_id: uuid.UUID
-    scheduled_at: datetime
+    scheduled_at: Moment
     lead_id: uuid.UUID | None = None
     assigned_to: uuid.UUID | None = None
     notes: str | None = Field(None, max_length=2000)
@@ -47,7 +48,7 @@ class NotesIn(BaseModel):
 
 
 class CompleteIn(BaseModel):
-    outcome: str = Field(min_length=1, max_length=2000)
+    outcome: Text(2000)
     notes: str | None = Field(None, max_length=2000)
 
 
@@ -60,8 +61,12 @@ class AssignIn(BaseModel):
 
 
 class RescheduleIn(BaseModel):
-    scheduled_at: datetime
+    scheduled_at: Moment
     reason: str | None = Field(None, max_length=1000)
+
+
+async def _out(ctx: Ctx, t, response: Response | None = None) -> dict:
+    return (await add_customers(ctx.db, [ride_dict(t, response)]))[0]
 
 
 def ride_dict(t: TestRide, response: Response | None = None) -> dict:
@@ -117,7 +122,7 @@ def _log(ctx: Ctx, t: TestRide, action: str, details: dict | None = None) -> Non
 
 
 @router.get("")
-async def list_rides(date_: date | None = Query(None, alias="date"), status: str | None = None, lead_id: uuid.UUID | None = None,
+async def list_rides(date_: Day | None = Query(None, alias="date"), status: str | None = None, lead_id: uuid.UUID | None = None,
                      customer_id: uuid.UUID | None = None, assigned_to: uuid.UUID | None = None,
                      paging: Paging = Depends(), ctx: Ctx = Depends(business(*ALL_ROLES))):
     query = in_scope(ctx, select(TestRide)).order_by(TestRide.scheduled_at)
@@ -128,7 +133,9 @@ async def list_rides(date_: date | None = Query(None, alias="date"), status: str
                           (TestRide.customer_id, customer_id), (TestRide.assigned_to_membership_id, assigned_to)):
         if value:
             query = query.where(column == value)
-    return ok(await paging.run(ctx.db, query, ride_dict))
+    page = await paging.run(ctx.db, query, ride_dict)
+    await add_customers(ctx.db, page["items"])
+    return ok(page)
 
 
 @router.post("", status_code=201)
@@ -161,12 +168,12 @@ async def schedule(body: RideIn, response: Response, ctx: Ctx = Depends(business
         touch(lead)
     await _after_change(ctx, t, "SCHEDULED")
     await ctx.db.commit()
-    return ok(ride_dict(t, response))
+    return ok(await _out(ctx, t, response))
 
 
 @router.get("/{ride_id}")
 async def get_one(ride_id: uuid.UUID, response: Response, ctx: Ctx = Depends(business(*ALL_ROLES))):
-    return ok(ride_dict(await _get(ctx, ride_id), response))
+    return ok(await _out(ctx, await _get(ctx, ride_id), response))
 
 
 @router.post("/{ride_id}/confirm")
@@ -178,7 +185,7 @@ async def confirm(ride_id: uuid.UUID, body: NotesIn, response: Response, if_matc
     _log(ctx, t, "TEST_RIDE_CONFIRMED", {"from": old, "notes": body.notes})
     await _after_change(ctx, t, "CONFIRMED")
     await ctx.db.commit()
-    return ok(ride_dict(t, response))
+    return ok(await _out(ctx, t, response))
 
 
 @router.post("/{ride_id}/reschedule")
@@ -196,7 +203,7 @@ async def reschedule(ride_id: uuid.UUID, body: RescheduleIn, response: Response,
                                            "reason": body.reason})
     await _after_change(ctx, t, "RESCHEDULED")
     await ctx.db.commit()
-    return ok(ride_dict(t, response))
+    return ok(await _out(ctx, t, response))
 
 
 @router.post("/{ride_id}/complete")
@@ -214,7 +221,7 @@ async def complete(ride_id: uuid.UUID, body: CompleteIn, response: Response, if_
         touch(lead)
     await _after_change(ctx, t, "COMPLETED")
     await ctx.db.commit()
-    return ok(ride_dict(t, response))
+    return ok(await _out(ctx, t, response))
 
 
 @router.post("/{ride_id}/cancel")
@@ -227,7 +234,7 @@ async def cancel(ride_id: uuid.UUID, body: CancelIn, response: Response, if_matc
     _log(ctx, t, "TEST_RIDE_CANCELLED", {"from": old, "reason": body.reason})
     await _after_change(ctx, t, "CANCELLED")
     await ctx.db.commit()
-    return ok(ride_dict(t, response))
+    return ok(await _out(ctx, t, response))
 
 
 @router.put("/{ride_id}/assign")
@@ -245,7 +252,7 @@ async def assign(ride_id: uuid.UUID, body: AssignIn, response: Response, if_matc
         _log(ctx, t, "TEST_RIDE_REASSIGNED", {"from": str(old) if old else None, "to": str(body.assigned_to)})
         await _after_change(ctx, t, "ASSIGNED")
         await ctx.db.commit()
-    return ok(ride_dict(t, response))
+    return ok(await _out(ctx, t, response))
 
 
 @router.get("/{ride_id}/history")

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api, type Page } from "../api/client";
-import type { Customer, TestRide } from "../api/types";
+import type { Customer, Lead, TestRide } from "../api/types";
 import { when } from "../components/format";
 import { AssigneeSelect, useMembers } from "../components/people";
-import { Empty, ErrorText, Modal, PageHeader, Pager, Status, fromInputDateTime } from "../components/ui";
+import { Empty, ErrorText, Modal, PageHeader, Pager, Status, Unavailable, fromInputDateTime } from "../components/ui";
 import { useCustomerSearch } from "./Customers";
 import { useVariants, vehicleName } from "./Vehicles";
 
@@ -37,13 +37,13 @@ export function TestRides() {
         </div>
         {list.data?.items.length ? (
           <table>
-            <thead><tr><th>When</th><th>Vehicle</th><th>Assigned to</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>When</th><th>Customer</th><th>Vehicle</th><th>Assigned to</th><th>Status</th><th /></tr></thead>
             <tbody>{list.data.items.map((t) => {
               const canAct = ["REQUESTED", "CONFIRMED"].includes(t.status) && (manager || t.assigned_to === me);
               return (
                 <tr key={t.id}>
-                  <td>{when(t.scheduled_at)}{t.lead_id && <> · <Link to={`/leads/${t.lead_id}`}>lead</Link></>}</td>
-                  <td>{vehicle(t.variant_id)}</td><td>{nameOf(t.assigned_to)}</td><td><Status value={t.status} /></td>
+                  <td>{when(t.scheduled_at)}</td>
+                  <td><Link to={`/test-rides/${t.id}`}>{t.customer?.name ?? "Open"}</Link></td><td>{vehicle(t.variant_id)}</td><td>{nameOf(t.assigned_to)}</td><td><Status value={t.status} /></td>
                   <td className="actions">{canAct && <>
                     {t.status === "REQUESTED" && <button className="link" onClick={() => setActing({ t, action: "confirm" })}>Confirm</button>}
                     <button className="link" onClick={() => setActing({ t, action: "complete" })}>Completed</button>
@@ -59,6 +59,54 @@ export function TestRides() {
       </section>
       {booking && <TestRideForm onClose={() => setBooking(false)} onDone={() => qc.invalidateQueries({ queryKey: ["test-rides"] })} />}
       {acting && <RideAction {...acting} onClose={() => setActing(null)} onDone={() => qc.invalidateQueries({ queryKey: ["test-rides"] })} />}
+    </div>
+  );
+}
+
+type RideActionName = "confirm" | "complete" | "cancel" | "reschedule";
+
+/** One test ride, at the address its notifications link to. */
+export function TestRideDetail() {
+  const { id } = useParams();
+  const qc = useQueryClient();
+  const { nameOf, manager, me } = useMembers();
+  const variants = useVariants();
+  const [action, setAction] = useState<RideActionName | null>(null);
+  const ride = useQuery({ queryKey: ["test-ride", id], queryFn: () => api<TestRide>(`/api/v1/test-rides/${id}`) });
+  const lead = useQuery({ queryKey: ["lead", ride.data?.lead_id], enabled: !!ride.data?.lead_id, retry: false,
+    queryFn: () => api<Lead>(`/api/v1/leads/${ride.data!.lead_id}`) });
+  if (!ride.data) return ride.isLoading ? <p className="muted">Loading…</p>
+    : <Unavailable error={ride.error} what="test ride" back="/test-rides" backLabel="Go to test rides" />;
+  const t = ride.data;
+  const canAct = ["REQUESTED", "CONFIRMED"].includes(t.status) && (manager || t.assigned_to === me);
+  const v = variants.data?.items.find((x) => x.id === t.variant_id);
+  const c = t.customer;
+  return (
+    <div className="stack">
+      <PageHeader title={`Test ride${c ? ` with ${c.name}` : ""}`}>
+        <Status value={t.status} />
+        {canAct && <>
+          {t.status === "REQUESTED" && <button onClick={() => setAction("confirm")}>Confirm</button>}
+          <button onClick={() => setAction("complete")}>Completed</button>
+          <button onClick={() => setAction("reschedule")}>Reschedule</button>
+          <button onClick={() => setAction("cancel")}>Cancel</button>
+        </>}
+      </PageHeader>
+      <section className="card">
+        <dl className="facts">
+          <dt>When</dt><dd>{when(t.scheduled_at)}</dd>
+          <dt>Vehicle</dt><dd>{v ? vehicleName(v) : "—"}</dd>
+          {c && <><dt>Customer</dt><dd>{lead.data ? <Link to={`/leads/${t.lead_id}`}>{c.name}</Link> : c.name} · {c.phone}</dd></>}
+          <dt>Assigned to</dt><dd>{nameOf(t.assigned_to)}</dd>
+          {t.notes && <><dt>Notes</dt><dd>{t.notes}</dd></>}
+          {t.outcome && <><dt>How it went</dt><dd>{t.outcome}</dd></>}
+          {t.completed_at && <><dt>Completed</dt><dd>{when(t.completed_at)}</dd></>}
+          {t.cancelled_reason && <><dt>Reason</dt><dd>{t.cancelled_reason}</dd></>}
+        </dl>
+      </section>
+      <Link to="/test-rides">← All test rides</Link>
+      {action && <RideAction t={t} action={action} onClose={() => setAction(null)}
+        onDone={() => ["test-ride", "test-rides", "lead"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }))} />}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { titleCase } from "./format";
 
@@ -47,10 +48,88 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty muted">{children}</p>;
 }
 
-export function ErrorText({ error }: { error: unknown }) {
+/** Readable names for fields whose name alone reads badly. Anything else is turned from snake_case into words. */
+const FIELD_NAMES: Record<string, string> = {
+  ex_showroom_price: "Ex-showroom price", rto_price: "RTO price", other_charges: "Other charges",
+  insurance_price: "Insurance price", valid_from: "Valid from", valid_to: "Valid to", valid_until: "Valid until",
+  scheduled_at: "Date and time", from: "From date", to: "To date", date: "Date", page_size: "Rows per page",
+  gstin: "GSTIN", pan: "PAN", owner_email: "Owner's email", plan_code: "Plan", variant_id: "Vehicle",
+  variant_ids: "Vehicles", customer_id: "Customer", lead_id: "Lead", assigned_to: "Assigned to",
+};
+
+function fieldName(loc: unknown[]): string | null {
+  const key = [...loc].reverse().find((p) => typeof p === "string" && p !== "body" && p !== "query" && p !== "path");
+  if (typeof key !== "string") return null;
+  const words = key.replace(/_id$/, "").replace(/_/g, " ");
+  return FIELD_NAMES[key] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The server's validation wording, in plain words. */
+export function plainReason(msg: string): string {
+  const m = msg.replace(/^Value error, /, "");
+  const rules: [RegExp, (...g: string[]) => string][] = [
+    [/^Input should be greater than or equal to (.+)$/, (n) => `must be ${n} or more`],
+    [/^Input should be greater than (.+)$/, (n) => `must be more than ${n}`],
+    [/^Input should be less than or equal to (.+)$/, (n) => `must be ${n} or less`],
+    [/^Input should be less than (.+)$/, (n) => `must be less than ${n}`],
+    [/^String should have at least 1 character$/, () => "can't be empty"],
+    [/^String should have at least (\d+) characters?$/, (n) => `needs at least ${n} characters`],
+    [/^String should have at most (\d+) characters?$/, (n) => `must be ${n} characters or fewer`],
+    [/^List should have at least 1 item.*$/, () => "choose at least one"],
+    [/^Field required$/, () => "is required"],
+    [/^String should match pattern.*$/, () => "isn't in the right format"],
+    [/^value is not a valid email address.*$/, () => "isn't a valid email address"],
+    [/^Input should be a valid (date|datetime).*$/, () => "isn't a valid date"],
+    [/^Input should be a valid (number|integer|decimal).*$/, () => "must be a number"],
+    [/^Decimal input should have no more than (\d+) decimal places?$/, (n) => `can have at most ${n} decimal places`],
+    [/^Input should be a valid .*$/, () => "isn't valid"],
+  ];
+  for (const [re, say] of rules) {
+    const g = m.match(re);
+    if (g) return say(...g.slice(1));
+  }
+  return m;
+}
+
+/** Each failed field from a validation error, as "Field: reason". */
+export function fieldProblems(error: unknown): string[] {
+  if (!(error instanceof ApiError) || !Array.isArray(error.details)) return [];
+  const out: string[] = [];
+  for (const d of error.details as { loc?: unknown[]; msg?: string }[]) {
+    if (!d?.msg) continue;
+    const name = fieldName(d.loc ?? []);
+    const line = name ? `${name}: ${plainReason(d.msg)}` : plainReason(d.msg);
+    if (!out.includes(line)) out.push(line);
+  }
+  return out;
+}
+
+/** An error message. For a validation error it also lists what was wrong with which field, unless `fields` is false
+ * (for forms that already show that next to each field). */
+export function ErrorText({ error, fields = true }: { error: unknown; fields?: boolean }) {
   if (!error) return null;
   const message = error instanceof ApiError ? error.message : "Something went wrong. Please try again.";
-  return <p className="error" role="alert">{message}</p>;
+  const problems = fields ? fieldProblems(error) : [];
+  return (
+    <div className="error" role="alert">
+      {message}
+      {problems.length > 0 && (
+        <ul style={{ margin: "0.2em 0 0", paddingLeft: "1.2em" }}>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+      )}
+    </div>
+  );
+}
+
+/** For a page opened from a link (often a notification) to something the person can no longer see. */
+export function Unavailable({ error, what, back, backLabel }: { error: unknown; what: string; back: string; backLabel: string }) {
+  if (!(error instanceof ApiError && error.status === 404)) return <ErrorText error={error} />;
+  return (
+    <div className="card notice">
+      <h2>This {what} isn't available</h2>
+      <p className="muted">It may have been handed to someone else, or its customer deleted.</p>
+      <Link to={back}>{backLabel}</Link>
+    </div>
+  );
 }
 
 /** A modal dialog using the native <dialog> element (focus trapping and Escape come with it). */

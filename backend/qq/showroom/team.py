@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq import mail
+from qq.types import Text
 from qq.control import throttle
 from qq.control.audit import audit
 from qq.control.db import control_session
@@ -40,7 +41,7 @@ class RoleIn(BaseModel):
 class AcceptIn(BaseModel):
     token: str = Field(min_length=10, max_length=200)
     password: str = Field(min_length=1, max_length=256)
-    full_name: str | None = Field(None, min_length=1, max_length=120)
+    full_name: Text(120) | None = None
 
 
 def _may_manage(caller: Caller, target_role: str) -> None:

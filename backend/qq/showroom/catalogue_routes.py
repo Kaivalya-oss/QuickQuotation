@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 import math
 
+from qq.types import Day, Text
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES, MANAGERS, OWNER
@@ -23,17 +24,17 @@ PRICE_FIELDS = ("ex_showroom_price", "insurance_price", "rto_price", "other_char
 
 
 class NameIn(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: Text(100)
 
 
 class ModelIn(BaseModel):
     brand_id: uuid.UUID
-    name: str = Field(min_length=1, max_length=100)
+    name: Text(100)
     category: str | None = Field(None, max_length=50)
 
 
 class AccessoryIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: Text(120)
     price: Decimal = Money
     variant_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     is_active: bool = True
@@ -41,7 +42,7 @@ class AccessoryIn(BaseModel):
 
 class VariantIn(BaseModel):
     model_id: uuid.UUID
-    name: str = Field(min_length=1, max_length=100)
+    name: Text(100)
     fuel_type: str | None = Field(None, max_length=30)
     colour: str | None = Field(None, max_length=50)
     ex_showroom_price: Decimal = Money
@@ -52,11 +53,11 @@ class VariantIn(BaseModel):
 
 
 class OfferIn(BaseModel):
-    title: str = Field(min_length=1, max_length=150)
+    title: Text(150)
     type: str = Field(pattern=r"^(AMOUNT|PERCENTAGE)$")
     value: Decimal = Money
-    valid_from: date
-    valid_to: date
+    valid_from: Day
+    valid_to: Day
     applies_to_all: bool = False
     variant_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     is_active: bool = True
@@ -350,9 +351,31 @@ async def inventory(variant_id: uuid.UUID | None = None, status: str | None = No
 
 @router.get("/inventory/summary/{variant_id}")
 async def inventory_summary(variant_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES))):
+    if await ctx.db.get(Variant, variant_id) is None:
+        raise not_found("Vehicle")
     rows = dict((await ctx.db.execute(select(InventoryUnit.status, func.count()).where(
         InventoryUnit.variant_id == variant_id).group_by(InventoryUnit.status))).tuples().all())
     return ok({"available": rows.get("AVAILABLE", 0), "reserved": rows.get("RESERVED", 0), "sold": rows.get("SOLD", 0)})
+
+
+_CLOSED_QUOTATIONS = ("REJECTED", "EXPIRED", "CANCELLED")
+
+
+async def _check_quotation_for_unit(ctx: Ctx, unit_id: uuid.UUID, quotation_id: uuid.UUID) -> None:
+    """A unit can be held for a quotation the caller can see, that is still open and offers this unit's vehicle."""
+    from qq.showroom.quotations import _get as get_quotation  # here, not at the top: quotations imports this module's neighbours
+    from qq.showroom_db.quotations import QuotationOption
+
+    u = await ctx.db.get(InventoryUnit, unit_id)
+    if u is None:
+        raise not_found("Unit")
+    quote = await get_quotation(ctx, quotation_id)
+    if quote.status in _CLOSED_QUOTATIONS:
+        raise conflict("That quotation is closed, so a unit can't be held for it.", "QUOTATION_CLOSED")
+    offered = (await ctx.db.execute(select(QuotationOption.id).where(
+        QuotationOption.quotation_id == quote.id, QuotationOption.variant_id == u.variant_id).limit(1))).first()
+    if offered is None:
+        raise AppError("QUOTATION_VEHICLE_MISMATCH", "That quotation is for a different vehicle.", 422)
 
 
 @router.get("/inventory/{unit_id}")
@@ -392,6 +415,8 @@ async def edit_unit(unit_id: uuid.UUID, body: UnitIn, ctx: Ctx = Depends(busines
 @router.post("/inventory/{unit_id}/reserve")
 async def reserve(unit_id: uuid.UUID, body: ReserveIn, ctx: Ctx = Depends(business(*ALL_ROLES, write=True))):
     """Atomic: only one of several concurrent requests can reserve an available unit."""
+    if body.quotation_id is not None:
+        await _check_quotation_for_unit(ctx, unit_id, body.quotation_id)
     result = await ctx.db.execute(update(InventoryUnit).where(InventoryUnit.id == unit_id,
                                                               InventoryUnit.status == "AVAILABLE")
                                   .values(status="RESERVED", reserved_at=now(), reserved_by_membership_id=ctx.mid,

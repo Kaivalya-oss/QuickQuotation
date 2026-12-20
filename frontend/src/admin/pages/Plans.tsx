@@ -164,7 +164,7 @@ function EntitlementsForm({ plan, onClose }: { plan: Plan; onClose: () => void }
               {catalogue.filter((c) => c.kind === "CORE").map((c) => <li key={c.key}>✓ {c.label}</li>)}
             </ul>
           </section>
-          <ErrorText error={save.error} />
+          <ErrorText error={save.error} fields={false} />
         </div>
       )}
     </Modal>

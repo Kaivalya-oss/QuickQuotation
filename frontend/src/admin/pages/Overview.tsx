@@ -12,7 +12,7 @@ interface Dashboard {
 }
 
 const SHOWROOM_STATES = ["ACTIVE", "AWAITING_OWNER", "PROVISIONING", "SUSPENDED", "CLOSED"];
-const SUB_STATES = ["ACTIVE", "PENDING", "PAST_DUE", "GRACE", "CANCELLED"];
+const SUB_STATES = ["ACTIVE", "PENDING", "NO_PLAN", "PAST_DUE", "GRACE", "CANCELLED"];
 
 export function Overview() {
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>(`${A}/dashboard`) });
@@ -63,7 +63,7 @@ export function Overview() {
               <dl className="facts">
                 {SUB_STATES.map((s) => (
                   <div key={s} className="contents">
-                    <dt><Link to={`/subscriptions?status=${s}`}>{titleCase(s)}</Link></dt>
+                    <dt><Link to={`/subscriptions?status=${s}`}>{s === "NO_PLAN" ? "No plan yet" : titleCase(s)}</Link></dt>
                     <dd className="num">{d.subscriptions.by_status[s] ?? 0}</dd>
                   </div>
                 ))}

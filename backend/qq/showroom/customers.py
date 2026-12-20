@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import or_, select
 
+from qq.types import Text
 from qq.errors import not_found, ok
 from qq.security import now
 from qq.messaging.policy import refresh_cache
@@ -37,7 +38,7 @@ def normalise_phone(raw: str) -> str:
 
 
 class CustomerIn(BaseModel):
-    name: str = Field(min_length=1, max_length=150)
+    name: Text(150)
     phone: str = Field(min_length=6, max_length=30)
     email: EmailStr | None = None
     address: str | None = Field(None, max_length=1000)

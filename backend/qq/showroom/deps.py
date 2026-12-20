@@ -101,7 +101,7 @@ def business(*roles: str, write: bool = False, feature: str | None = None):
 
 
 class Paging:
-    def __init__(self, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
+    def __init__(self, page: int = Query(1, ge=1, le=100_000), page_size: int = Query(20, ge=1, le=100)):
         self.page, self.page_size = page, page_size
 
     async def run(self, db: AsyncSession, query, transform) -> dict:

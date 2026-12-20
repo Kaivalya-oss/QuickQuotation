@@ -22,13 +22,14 @@ Money follows reports.py: totals go to Owners only, and are quotation values, no
 """
 import uuid
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from statistics import median
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qq.types import Day
 from qq.control.entitlements import cheapest_plan_with
 from qq.errors import ok
 from qq.security import now
@@ -195,7 +196,7 @@ def _before(start: datetime, end: datetime) -> tuple[datetime, datetime]:
 
 
 @router.get("/funnel")
-async def funnel(from_: date | None = Query(None, alias="from"), to: date | None = None,
+async def funnel(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                  ctx: Ctx = Depends(business(*MANAGERS))):
     """How far the leads created in the period have got, where they were lost, and which sources convert."""
     d1, d2, start, end = period(from_, to, default_days=90)
@@ -218,7 +219,7 @@ async def funnel(from_: date | None = Query(None, alias="from"), to: date | None
 
 
 @router.get("/team-comparison")
-async def team_comparison(from_: date | None = Query(None, alias="from"), to: date | None = None,
+async def team_comparison(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                           ctx: Ctx = Depends(business(*MANAGERS))):
     """Each person's results on the leads created in the period and now assigned to them, and on the quotations they
     issued in it. Counts and rates only, no money."""
@@ -278,7 +279,7 @@ def _response(rows: list[tuple]) -> dict:
 
 
 @router.get("/response-time")
-async def response_time(from_: date | None = Query(None, alias="from"), to: date | None = None,
+async def response_time(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                         ctx: Ctx = Depends(business(*MANAGERS))):
     """How soon the leads created in the period were first contacted, what became of them, and by whom."""
     d1, d2, start, end = period(from_, to, default_days=90)
@@ -337,7 +338,7 @@ def _results(rows: list[tuple]) -> dict:
 
 
 @router.get("/follow-up-results")
-async def follow_up_results(from_: date | None = Query(None, alias="from"), to: date | None = None,
+async def follow_up_results(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                             ctx: Ctx = Depends(business(*MANAGERS))):
     """Whether the follow-ups due in the period were done, and on their day, and whether leads moved forward after."""
     d1, d2, start, end = period(from_, to, default_days=90)

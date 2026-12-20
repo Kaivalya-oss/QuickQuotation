@@ -10,7 +10,7 @@ import { Customers } from "./pages/Customers";
 import { StopReminders } from "./pages/StopReminders";
 import { Dashboard } from "./pages/Dashboard";
 import { AcceptInvitation } from "./pages/AcceptInvitation";
-import { FollowUps } from "./pages/FollowUps";
+import { FollowUpDetail, FollowUps } from "./pages/FollowUps";
 import { ForgotPassword, ResetPassword } from "./pages/ForgotPassword";
 import { Insights } from "./pages/Insights";
 import { LeadDetail, Leads } from "./pages/Leads";
@@ -23,7 +23,7 @@ import { Reports } from "./pages/Reports";
 import { SelectShowroom } from "./pages/SelectShowroom";
 import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
-import { TestRides } from "./pages/TestRides";
+import { TestRideDetail, TestRides } from "./pages/TestRides";
 import { Vehicles } from "./pages/Vehicles";
 import { initTheme } from "./components/theme";
 import "./styles.css";
@@ -69,7 +69,9 @@ function App() {
         <Route path="leads" element={<Leads />} />
         <Route path="leads/:id" element={<LeadDetail />} />
         <Route path="follow-ups" element={<FollowUps />} />
+        <Route path="follow-ups/:id" element={<FollowUpDetail />} />
         <Route path="test-rides" element={<TestRides />} />
+        <Route path="test-rides/:id" element={<TestRideDetail />} />
         <Route path="vehicles" element={<Vehicles />} />
         <Route path="reports" element={<Reports />} />
         <Route path="insights" element={<Insights />} />

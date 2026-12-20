@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { PageErrorBoundary } from "../components/ErrorBoundary";
+import { MenuButton, useMobileMenu } from "../components/mobileMenu";
 import { ThemeSwitch } from "../components/theme";
 import { A, api } from "./api";
 import { useAdminAuth } from "./auth";
@@ -41,12 +42,18 @@ export function AdminLayout() {
   const { pathname } = useLocation();
   const waiting: Record<string, number | undefined> = {
     "/legal-requests": usePendingLegalRequests().data?.length, "/plan-requests": usePendingPlanRequests().data?.length };
+  const menu = useMobileMenu();
 
   if (!admin) return <Navigate to="/login" replace />;
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <aside className={menu.className} id="side-menu">
+        <div className="mobile-bar">
+          <strong>Platform Admin</strong>
+          <MenuButton open={menu.open} toggle={menu.toggle}
+            alert={Object.values(waiting).reduce<number>((a, n) => a + (n ?? 0), 0)} />
+        </div>
         <div className="brand">QuickQuotation</div>
         <div className="showroom">
           <strong>Platform Admin</strong>

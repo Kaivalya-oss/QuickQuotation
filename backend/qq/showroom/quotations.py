@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, text
 
+from qq.types import Day, Text
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES
@@ -43,7 +44,7 @@ class DiscountIn(BaseModel):
 
 
 class CustomItemIn(BaseModel):
-    label: str = Field(min_length=1, max_length=150)
+    label: Text(150)
     amount: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
 
 
@@ -61,7 +62,7 @@ class QuotationIn(BaseModel):
     company_discount: DiscountIn = Field(default_factory=DiscountIn)
     compare_government_discount: DiscountIn | None = None
     compare_company_discount: DiscountIn | None = None
-    valid_until: date | None = None
+    valid_until: Day | None = None
     notes: str | None = Field(None, max_length=2000)
     change_reason: str | None = Field(None, max_length=500)
 

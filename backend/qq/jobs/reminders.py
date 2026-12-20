@@ -40,7 +40,7 @@ from qq.messaging.policy import FEATURE_KEYS, LIMIT_KEYS
 from qq.security import now
 from qq.settings import BACKEND_DIR
 from qq.showroom.crm_common import activity
-from qq.showroom.notifications import _customer_name, _when, push
+from qq.showroom.notifications import _customer_name, _when, follow_up_customer, push
 from qq.showroom.tenant_db import session_for
 from qq.showroom_db.crm import FollowUp, TestRide
 
@@ -162,7 +162,8 @@ async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, i
         for f in upcoming:
             if f.assigned_to_membership_id in active:
                 created += await push(db, recipient=f.assigned_to_membership_id, type_="FOLLOW_UP_UPCOMING",
-                                      title=f"Upcoming follow-up: {f.type.lower()}", body=_when(f.scheduled_at),
+                                      title=f"Upcoming follow-up: {f.type.lower()}",
+                                      body=f"{await follow_up_customer(db, f)}, {_when(f.scheduled_at)}",
                                       link=f"/follow-ups/{f.id}", subject_type="FOLLOW_UP", subject_id=f.id,
                                       dedupe_key=f"follow-up-upcoming:{f.id}")
         overdue = (await db.execute(select(FollowUp).where(FollowUp.status == "SCHEDULED",
@@ -171,7 +172,7 @@ async def remind_showroom(room: Showroom, cfg: ReminderSettings) -> tuple[int, i
             if f.assigned_to_membership_id in active:
                 created += await push(db, recipient=f.assigned_to_membership_id, type_="FOLLOW_UP_OVERDUE",
                                       title=f"Overdue follow-up: {f.type.lower()}",
-                                      body=f"Was due {_when(f.scheduled_at)}", link=f"/follow-ups/{f.id}",
+                                      body=f"{await follow_up_customer(db, f)}, was due {_when(f.scheduled_at)}", link=f"/follow-ups/{f.id}",
                                       subject_type="FOLLOW_UP", subject_id=f.id,
                                       dedupe_key=f"follow-up-overdue:{f.id}")
             if cfg.missed_after_hours and f.scheduled_at < current - timedelta(hours=cfg.missed_after_hours):

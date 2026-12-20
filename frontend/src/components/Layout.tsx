@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { isManager, useAuth, type Role } from "../auth/AuthContext";
 import { roleLabel } from "./format";
+import { MenuButton, useMobileMenu } from "./mobileMenu";
 import { PageErrorBoundary } from "./guards";
 import { ThemeSwitch } from "./theme";
 
@@ -61,6 +62,7 @@ export function Layout() {
   const { pathname } = useLocation();
   const tenant = session?.active_tenant;
   const ready = tenant?.status === "ACTIVE";
+  const menu = useMobileMenu();
   const inbox = useQuery({
     queryKey: ["notifications", "count"],
     queryFn: () => api<Inbox>("/api/v1/notifications?limit=1"),
@@ -73,7 +75,14 @@ export function Layout() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <aside className={menu.className} id="side-menu">
+        <div className="mobile-bar">
+          <strong>{tenant.name}</strong>
+          <NavLink to="/notifications" className="inbox-link" aria-label="Notifications">
+            🔔{inbox.data && inbox.data.unread > 0 && <span className="badge">{inbox.data.unread}</span>}
+          </NavLink>
+          <MenuButton open={menu.open} toggle={menu.toggle} />
+        </div>
         <div className="brand">QuickQuotation</div>
         <div className="showroom">
           <strong>{tenant.name}</strong>

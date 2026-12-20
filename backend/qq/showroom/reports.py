@@ -19,6 +19,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import and_, func, or_, select
 
+from qq.types import Day
 from qq.errors import AppError, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES, OWNER
@@ -257,7 +258,7 @@ async def activity_rows(ctx: Ctx, start: datetime, end: datetime, only: uuid.UUI
 
 
 @router.get("/reports/salesperson-activity")
-async def salesperson_activity(from_: date | None = Query(None, alias="from"), to: date | None = None,
+async def salesperson_activity(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                                ctx: Ctx = Depends(business(*ALL_ROLES, feature="reports.salesperson_activity"))):
     """Managers see everyone's row; a Salesperson sees only their own. Counts only, no money."""
     d1, d2, start, end = period(from_, to)
@@ -298,7 +299,7 @@ FORMAT = Query("csv", pattern="^(csv|xlsx)$")
 
 
 @router.get("/reports/salesperson-activity/export")
-async def export_activity(from_: date | None = Query(None, alias="from"), to: date | None = None, format: str = FORMAT,
+async def export_activity(from_: Day | None = Query(None, alias="from"), to: Day | None = None, format: str = FORMAT,
                           ctx: Ctx = Depends(business(*ALL_ROLES, feature="reports.salesperson_activity"))):
     d1, d2, start, end = period(from_, to)
     rows = await activity_rows(ctx, start, end, only=None if ctx.is_manager else ctx.mid)
@@ -335,7 +336,7 @@ QUOTATION_HEADER = ["Quotation", "Created (IST)", "Status", "Payment", "Customer
 
 
 @router.get("/reports/quotations/export")
-async def export_quotations(from_: date | None = Query(None, alias="from"), to: date | None = None,
+async def export_quotations(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                             format: str = FORMAT, ctx: Ctx = Depends(business(*ALL_ROLES))):
     """One row per quotation (main vehicle). Individual figures only: no totals row for anyone."""
     d1, d2, start, end = period(from_, to)
@@ -343,7 +344,7 @@ async def export_quotations(from_: date | None = Query(None, alias="from"), to: 
 
 
 @router.get("/reports/daily-export")
-async def daily_export(date_: date | None = Query(None, alias="date"), format: str = FORMAT,
+async def daily_export(date_: Day | None = Query(None, alias="date"), format: str = FORMAT,
                        ctx: Ctx = Depends(business(*ALL_ROLES))):
     """The quotations export for one IST day (default today)."""
     d1, d2, start, end = period(date_ or ist_today(), date_ or ist_today())
@@ -351,7 +352,7 @@ async def daily_export(date_: date | None = Query(None, alias="date"), format: s
 
 
 @router.get("/reports/leads/export")
-async def export_leads(from_: date | None = Query(None, alias="from"), to: date | None = None, format: str = FORMAT,
+async def export_leads(from_: Day | None = Query(None, alias="from"), to: Day | None = None, format: str = FORMAT,
                        ctx: Ctx = Depends(business(*ALL_ROLES))):
     """Leads created in the period. Owner: all; everyone else: leads assigned to them."""
     d1, d2, start, end = period(from_, to)

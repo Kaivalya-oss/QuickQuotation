@@ -99,7 +99,9 @@ function OverviewTab({ s }: { s: Overview }) {
   const [inviting, setInviting] = useState(false);
   const [reason, setReason] = useState("");
   const [email, setEmail] = useState("");
-  const catalogue = useEntitlements(s.entitlements.plan_code);
+  // Every plan uses the same names, so a showroom on a trial with no plan borrows them from the first plan.
+  const plans = usePlans();
+  const catalogue = useEntitlements(s.entitlements.plan_code ?? plans.data?.[0]?.code);
   const label = (key: string) => catalogue.data?.catalogue.find((c) => c.key === key)?.label ?? key;
 
   const suspend = useMutation({
@@ -537,7 +539,7 @@ function LegalForm({ initial, tenantId, onClose, onSaved }: {
           </label>
         ))}
       </div>
-      <ErrorText error={save.error} />
+      <ErrorText error={save.error} fields={false} />
     </Modal>
   );
 }

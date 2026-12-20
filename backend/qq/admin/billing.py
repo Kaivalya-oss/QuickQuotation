@@ -1,6 +1,5 @@
 """Platform Admin billing: record payments, list them, and schedule or undo a cancellation at period end."""
 import uuid
-from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends
@@ -9,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qq.types import Moment
 from qq.admin.auth import AdminContext, current_admin
 from qq.control.audit import audit
 from qq.control.billing import billing_view, payment_dict, record_payment
@@ -27,7 +27,7 @@ class PaymentIn(BaseModel):
     months: int = Field(1, ge=1, le=12)
     method: str = Field(pattern="^(UPI|BANK_TRANSFER|CASH|CHEQUE|CARD|OTHER)$")
     reference: str = Field(min_length=3, max_length=100)
-    paid_at: datetime | None = None
+    paid_at: Moment | None = None
     price_override_reason: str | None = Field(None, max_length=500)
 
 

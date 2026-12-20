@@ -6,6 +6,9 @@ import { useIsManager } from "../components/Layout";
 import { day, rupees } from "../components/format";
 import { Empty, ErrorText, Modal, PageHeader, Pager, Status, download } from "../components/ui";
 
+/** Prices: 0 or more, up to 2 decimal places. The server checks too; this stops a minus sign before sending. */
+const AMOUNT = "[0-9]+([.][0-9]{1,2})?";
+
 export function useVariants(search = "", page = 1, pageSize = 50) {
   return useQuery({
     queryKey: ["vehicles", search, page, pageSize],
@@ -147,10 +150,10 @@ function VariantForm({ variant, onClose }: { variant: Variant | null; onClose: (
         <label>Colour<input value={d.colour} onChange={set("colour")} /></label>
       </div>
       <div className="grid-2">
-        <label>Ex-showroom price (₹)<input inputMode="decimal" value={d.ex_showroom_price} onChange={set("ex_showroom_price")} required /></label>
-        <label>Insurance (₹)<input inputMode="decimal" value={d.insurance_price} onChange={set("insurance_price")} /></label>
-        <label>RTO (₹)<input inputMode="decimal" value={d.rto_price} onChange={set("rto_price")} /></label>
-        <label>Other charges (₹)<input inputMode="decimal" value={d.other_charges} onChange={set("other_charges")} /></label>
+        <label>Ex-showroom price (₹)<input inputMode="decimal" pattern={AMOUNT} title="A number of 0 or more, like 80000 or 80000.50" value={d.ex_showroom_price} onChange={set("ex_showroom_price")} required /></label>
+        <label>Insurance (₹)<input inputMode="decimal" pattern={AMOUNT} title="A number of 0 or more, like 80000 or 80000.50" value={d.insurance_price} onChange={set("insurance_price")} /></label>
+        <label>RTO (₹)<input inputMode="decimal" pattern={AMOUNT} title="A number of 0 or more, like 80000 or 80000.50" value={d.rto_price} onChange={set("rto_price")} /></label>
+        <label>Other charges (₹)<input inputMode="decimal" pattern={AMOUNT} title="A number of 0 or more, like 80000 or 80000.50" value={d.other_charges} onChange={set("other_charges")} /></label>
       </div>
       <p className="muted small">Price changes apply to new quotations; existing quotations keep their prices.</p>
       <ErrorText error={save.error} />
@@ -356,7 +359,7 @@ function OfferForm({ offer, onClose }: { offer: Offer | null; onClose: () => voi
             <option value="AMOUNT">Amount (₹)</option><option value="PERCENTAGE">Percentage of ex-showroom</option>
           </select>
         </label>
-        <label>Value<input inputMode="decimal" value={d.value} onChange={(e) => setD({ ...d, value: e.target.value })} required /></label>
+        <label>Value<input inputMode="decimal" pattern={AMOUNT} title="A number of 0 or more, like 80000 or 80000.50" value={d.value} onChange={(e) => setD({ ...d, value: e.target.value })} required /></label>
         <label>From<input type="date" value={d.valid_from} onChange={(e) => setD({ ...d, valid_from: e.target.value })} /></label>
         <label>To<input type="date" value={d.valid_to} onChange={(e) => setD({ ...d, valid_to: e.target.value })} /></label>
       </div>
@@ -423,7 +426,7 @@ function AccessoryForm({ accessory, onClose }: { accessory: Accessory | null; on
     <Modal open title={accessory ? "Edit accessory" : "Add accessory"} onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
       <div className="grid-2">
         <label>Name<input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} required /></label>
-        <label>Price (₹)<input inputMode="decimal" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} required /></label>
+        <label>Price (₹)<input inputMode="decimal" pattern={AMOUNT} title="A number of 0 or more, like 80000 or 80000.50" value={d.price} onChange={(e) => setD({ ...d, price: e.target.value })} required /></label>
       </div>
       <label>Fits these vehicles
         <select multiple size={6} value={d.variant_ids}

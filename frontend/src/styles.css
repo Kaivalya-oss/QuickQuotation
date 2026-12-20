@@ -236,3 +236,15 @@ label.inline { display: inline-flex; white-space: nowrap; align-items: center; g
 }
 tr.changed td:first-child { font-weight: 600; }
 dl.facts + h3 { margin-top: 1rem; }
+
+/* Phone layout (audit D13): the side menu folds into a top bar; its Menu button shows the rest. */
+.mobile-bar { display: none; }
+@media (max-width: 800px) {
+  .shell { grid-template-rows: auto 1fr; }
+  .sidebar { padding: 0.6rem 0.9rem; gap: 0.7rem; }
+  .mobile-bar { display: flex; align-items: center; gap: 0.6rem; }
+  .mobile-bar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-bar .inbox-link { padding: 0.3em 0.5em; }
+  .sidebar:not(.open) > :not(.mobile-bar) { display: none; }
+  .sidebar.open > .brand { display: none; }
+}

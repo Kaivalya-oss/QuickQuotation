@@ -136,3 +136,19 @@ async def test_concurrent_and_stale_follow_up_changes(admin, showroom):
     g = await schedule(showroom, s.sp1["tok"], lead["id"])
     r = await showroom.post(f"{F}/{g['id']}/cancel", headers={**H(s.sp1["tok"]), "If-Match": '"7"'}, json={})
     assert r.status_code == 412
+
+
+async def test_follow_ups_say_who_they_are_with(admin, showroom):
+    """A Salesperson given a follow-up on someone else's lead can't open the lead, so the follow-up itself, its
+    list and its alert carry the customer's name."""
+    s = await team(admin, showroom)
+    theirs = await lead_for(showroom, s, s.sp2)
+    f = await schedule(showroom, s.head["tok"], theirs["id"], assigned_to=s.sp1["mid"])
+    card = {"id": s.customer["id"], "name": s.customer["name"], "phone": s.customer["phone"], "deleted": False}
+    assert f["customer"] == card
+    assert (await showroom.get(f"{L}/{theirs['id']}", headers=H(s.sp1["tok"]))).status_code == 404
+    assert (await showroom.get(f"{F}/{f['id']}", headers=H(s.sp1["tok"]))).json()["data"]["customer"] == card
+    items = (await showroom.get(F, headers=H(s.sp1["tok"]))).json()["data"]["items"]
+    assert [x["customer"] for x in items] == [card]
+    alert = (await showroom.get("/api/v1/notifications", headers=H(s.sp1["tok"]))).json()["data"]["items"]
+    assert any(n["type"] == "FOLLOW_UP_ASSIGNED" and n["body"].startswith(s.customer["name"] + ", ") for n in alert)

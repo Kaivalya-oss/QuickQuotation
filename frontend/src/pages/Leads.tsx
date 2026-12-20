@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Page } from "../api/client";
-import type { Activity, Customer, FollowUp, Lead, LeadStatus, Quotation, TestRide } from "../api/types";
+import type { Activity, Customer, FollowUp, Lead, LeadStatus, Quotation, TestRide, Variant } from "../api/types";
 import { day, titleCase, when } from "../components/format";
 import { AssigneeSelect, useMembers } from "../components/people";
 import { Empty, ErrorText, Modal, PageHeader, Pager, Status } from "../components/ui";
@@ -110,8 +110,9 @@ export function LeadDetail() {
   const { id } = useParams();
   const qc = useQueryClient();
   const { nameOf, manager, me } = useMembers();
-  const [dialog, setDialog] = useState<"status" | "assign" | "follow-up" | "ride" | "quote" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "status" | "assign" | "follow-up" | "ride" | "quote" | null>(null);
   const lead = useQuery({ queryKey: ["lead", id], queryFn: () => api<Lead>(`/api/v1/leads/${id}`) });
+  const interested = useVehicle(lead.data?.interested_variant_id);
   const activity = useQuery({ queryKey: ["lead", id, "activity"], queryFn: () => api<Activity[]>(`/api/v1/leads/${id}/activity`) });
   const followUps = useQuery({ queryKey: ["follow-ups", "lead", id],
     queryFn: () => api<Page<FollowUp>>(`/api/v1/follow-ups?lead_id=${id}&page_size=50`) });
@@ -127,6 +128,7 @@ export function LeadDetail() {
     <div className="stack">
       <PageHeader title={l.customer.name}>
         <Status value={l.status} />
+        {canWork && open && <button onClick={() => setDialog("edit")}>Edit</button>}
         {canWork && open && <button onClick={() => setDialog("status")}>Change status</button>}
         {manager && open && <button onClick={() => setDialog("assign")}>Assign</button>}
         {canWork && open && <button onClick={() => setDialog("follow-up")}>Schedule follow-up</button>}
@@ -136,7 +138,9 @@ export function LeadDetail() {
       <section className="card">
         <dl className="facts">
           <dt>Phone</dt><dd>{l.customer.phone || "—"}</dd><dt>Assigned to</dt><dd>{nameOf(l.assigned_to)}</dd>
-          <dt>Source</dt><dd>{l.source ?? "—"}</dd><dt>Created</dt><dd>{when(l.created_at)}</dd>
+          <dt>Source</dt><dd>{l.source ?? "—"}</dd>
+          <dt>Interested in</dt><dd>{!l.interested_variant_id ? "—" : interested.data ? vehicleName(interested.data) : interested.isError ? "A vehicle no longer listed" : "…"}</dd>
+          <dt>Created</dt><dd>{when(l.created_at)}</dd>
           {l.lost_reason && <><dt>Lost because</dt><dd>{l.lost_reason}</dd></>}
           {l.notes && <><dt>Notes</dt><dd>{l.notes}</dd></>}
           {l.quotation_ids.length > 0 && <><dt>Quotations</dt><dd>{l.quotation_ids.map((q, i) =>
@@ -167,6 +171,7 @@ export function LeadDetail() {
           ))}</ul>
         </section>
       </div>
+      {dialog === "edit" && <EditLeadDialog lead={l} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === "status" && <StatusDialog lead={l} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === "assign" && <AssignDialog lead={l} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === "follow-up" && <FollowUpForm leadId={l.id} onClose={() => setDialog(null)} onDone={refresh} />}
@@ -196,6 +201,43 @@ function describe(d: Record<string, unknown>, nameOf: (id: string | null) => str
     }
     return `${titleCase(k)}: ${text}`;
   }).filter(Boolean).join(" · ");
+}
+
+/** One vehicle by id, for a lead's interest (the vehicle list loads only the first 50). */
+function useVehicle(id: string | null | undefined) {
+  return useQuery({ queryKey: ["vehicle", id], enabled: !!id, retry: false,
+    queryFn: () => api<Variant>(`/api/v1/vehicles/${id}`) });
+}
+
+/** Source, interested vehicle and notes: the details a typing slip can get wrong. */
+function EditLeadDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => void; onDone: () => void }) {
+  const variants = useVariants();
+  const [d, setD] = useState({ source: lead.source ?? "", interested_variant_id: lead.interested_variant_id ?? "",
+    notes: lead.notes ?? "" });
+  const current = useVehicle(lead.interested_variant_id);
+  const listed = variants.data?.items.some((v) => v.id === lead.interested_variant_id);
+  const save = useMutation({
+    mutationFn: () => api(`/api/v1/leads/${lead.id}`, { method: "PUT", headers: { "If-Match": `"${lead.version}"` },
+      body: { source: d.source.trim() || null, interested_variant_id: d.interested_variant_id || null,
+        notes: d.notes.trim() || null } }),
+    onSuccess: () => { onDone(); onClose(); },
+  });
+  return (
+    <Modal open title="Edit lead" onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
+      <label>Source<input value={d.source} maxLength={60} placeholder="Walk-in, phone call, website…"
+        onChange={(e) => setD({ ...d, source: e.target.value })} /></label>
+      <label>Interested in
+        <select value={d.interested_variant_id} onChange={(e) => setD({ ...d, interested_variant_id: e.target.value })}>
+          <option value="">Not decided</option>
+          {lead.interested_variant_id && variants.data && !listed &&
+            <option value={lead.interested_variant_id}>{current.data ? vehicleName(current.data) : "A vehicle no longer listed"}</option>}
+          {variants.data?.items.map((v) => <option key={v.id} value={v.id}>{vehicleName(v)}</option>)}
+        </select>
+      </label>
+      <label>Notes<textarea value={d.notes} maxLength={4000} onChange={(e) => setD({ ...d, notes: e.target.value })} /></label>
+      <ErrorText error={save.error} />
+    </Modal>
+  );
 }
 
 function StatusDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => void; onDone: () => void }) {

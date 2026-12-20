@@ -34,14 +34,14 @@ class TokenIn(BaseModel):
 
 
 class EnrollConfirmIn(BaseModel):
-    enroll_token: str
-    code: str
+    enroll_token: str = Field(min_length=10, max_length=2000)
+    code: str = Field(max_length=20)
 
 
 class VerifyIn(BaseModel):
-    mfa_token: str
-    code: str | None = None
-    recovery_code: str | None = None
+    mfa_token: str = Field(min_length=10, max_length=2000)
+    code: str | None = Field(None, max_length=20)
+    recovery_code: str | None = Field(None, max_length=40)
 
 
 class RefreshIn(BaseModel):

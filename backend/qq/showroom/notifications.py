@@ -44,6 +44,11 @@ async def _customer_name(db: AsyncSession, customer_id) -> str:
     return c.name if c else "a customer"
 
 
+async def follow_up_customer(db: AsyncSession, f: FollowUp) -> str:
+    lead = await db.get(Lead, f.lead_id)
+    return await _customer_name(db, lead.customer_id) if lead else "a customer"
+
+
 # ---------- events from requests ----------
 
 def _moved_text(moved: dict | None) -> str:
@@ -72,7 +77,8 @@ async def notify_follow_up_assigned(ctx: Ctx, f: FollowUp) -> None:
     if f.assigned_to_membership_id in (None, ctx.mid):
         return
     await push(ctx.db, recipient=f.assigned_to_membership_id, type_="FOLLOW_UP_ASSIGNED",
-               title=f"Follow-up scheduled for you: {f.type.lower()}", body=_when(f.scheduled_at),
+               title=f"Follow-up scheduled for you: {f.type.lower()}",
+               body=f"{await follow_up_customer(ctx.db, f)}, {_when(f.scheduled_at)}",
                link=f"/follow-ups/{f.id}", subject_type="FOLLOW_UP", subject_id=f.id,
                dedupe_key=f"follow-up-assigned:{f.id}")
 

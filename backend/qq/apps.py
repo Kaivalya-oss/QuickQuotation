@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 
+from qq.input_guard import CleanInput
 from qq.admin import auth as admin_auth
 from qq.errors import install_error_handlers, ok
 from qq.process import check_configuration, check_database_role
@@ -37,6 +38,7 @@ def _base(title: str, process: str) -> FastAPI:
                   openapi_url=None if settings.is_production else "/openapi.json",
                   lifespan=lifespan)
     install_error_handlers(app)
+    app.add_middleware(CleanInput)  # inside CORS, so its refusals carry CORS headers
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True,

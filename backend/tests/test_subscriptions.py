@@ -283,3 +283,19 @@ async def test_trial_gives_advanced_features_with_basic_limits_whatever_plan_is_
     await set_trial_end(s, datetime.now(timezone.utc) - timedelta(minutes=1))
     ent = (await showroom.get("/api/v1/showroom/entitlements", headers=H(s.owner))).json()["data"]
     assert ent["features"]["analytics.conversion_funnel"] is False and ent["standing"] == "READ_ONLY"
+
+
+async def test_showrooms_without_a_plan_are_listed(admin, showroom):
+    """Audit D11: a showroom created with "Choose later" has no subscription record until a plan is assigned, but
+    the Subscriptions list and the Overview counts still show it, as "No plan yet". Closed ones are left out."""
+    from tests.conftest import admin_token, make_tenant
+
+    tok = await admin_token(admin)
+    waiting, closed = await make_tenant("Waiting Motors"), await make_tenant("Shut Motors", status="CLOSED")
+    rows = (await admin.get(f"{A}/subscriptions?page_size=100", headers=H(tok))).json()["data"]["items"]
+    mine = [r for r in rows if r["tenant_id"] in (str(waiting.id), str(closed.id))]
+    assert [(r["showroom"], r["plan_code"], r["status"]) for r in mine] == [("Waiting Motors", None, None)]
+    only = (await admin.get(f"{A}/subscriptions?status=NO_PLAN", headers=H(tok))).json()["data"]["items"]
+    assert str(waiting.id) in {r["tenant_id"] for r in only} and all(r["plan_code"] is None for r in only)
+    counts = (await admin.get(f"{A}/dashboard", headers=H(tok))).json()["data"]["subscriptions"]["by_status"]
+    assert counts["NO_PLAN"] >= 1
