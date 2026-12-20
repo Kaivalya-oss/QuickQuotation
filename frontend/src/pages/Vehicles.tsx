@@ -4,7 +4,7 @@ import { api, type Page } from "../api/client";
 import type { Accessory, Brand, InventoryUnit, Offer, Variant, VehicleModel } from "../api/types";
 import { useIsManager } from "../components/Layout";
 import { day, rupees } from "../components/format";
-import { Empty, ErrorText, Modal, PageHeader, Pager, Status } from "../components/ui";
+import { Empty, ErrorText, Modal, PageHeader, Pager, Status, download } from "../components/ui";
 
 export function useVariants(search = "", page = 1, pageSize = 50) {
   return useQuery({
@@ -165,6 +165,7 @@ function Inventory() {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const list = useQuery({
     queryKey: ["inventory", status, page],
     queryFn: () => api<Page<InventoryUnit>>(`/api/v1/inventory?page=${page}&page_size=20${status ? `&status=${status}` : ""}`),
@@ -182,6 +183,7 @@ function Inventory() {
           <option value="">All units</option><option value="AVAILABLE">Available</option>
           <option value="RESERVED">Reserved</option><option value="SOLD">Sold</option>
         </select>
+        {manager && <button onClick={() => setImporting(true)}>Import from file</button>}
         {manager && <button className="primary" onClick={() => setAdding(true)}>Add unit</button>}
       </div>
       {list.data?.items.length ? (
@@ -204,7 +206,69 @@ function Inventory() {
       <ErrorText error={act.error} />
       {list.data && <Pager page={page} pages={list.data.pages} onPage={setPage} />}
       {adding && <UnitForm variants={variants.data?.items ?? []} onClose={() => setAdding(false)} />}
+      {importing && <StockImport onClose={() => setImporting(false)} />}
     </section>
+  );
+}
+
+type ImportRow = { row: number; vehicle: string; chassis_number: string; colour: string | null; ok: boolean; problem: string | null };
+type ImportResult = { rows: ImportRow[]; ok_count: number; problem_count: number; imported: number };
+
+/** Upload a CSV or Excel stock list: every row is checked first, then only the good rows are added. */
+function StockImport({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  const [file, setFile] = useState<File | null>(null);
+  const form = (f: File) => { const d = new FormData(); d.append("file", f); return d; };
+  const check = useMutation({ mutationFn: (f: File) => api<ImportResult>("/api/v1/inventory/import/check", { body: form(f) }) });
+  const run = useMutation({
+    mutationFn: () => api<ImportResult>("/api/v1/inventory/import", { body: form(file!) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory"] }),
+  });
+  const template = useMutation({
+    mutationFn: async (format: "xlsx" | "csv") =>
+      download(await api<Response>(`/api/v1/inventory/import/template?format=${format}`, { raw: true }), `stock-import.${format}`),
+  });
+  // Checked as soon as it is chosen; nothing is saved until Import.
+  const pick = (f: File | undefined) => { if (!f) return; setFile(f); run.reset(); check.mutate(f); };
+  const done = run.data;
+  const result = done ?? check.data;
+  const problems = result?.rows.filter((r) => !r.ok) ?? [];
+  return (
+    <Modal open wide title="Import stock from a file" onClose={onClose} busy={run.isPending || check.isPending}
+      submitLabel={result ? `Import ${result.ok_count} unit${result.ok_count === 1 ? "" : "s"}` : "Import"}
+      disabled={!result || !result.ok_count} onSubmit={done ? undefined : () => run.mutate()}>
+      {done ? (
+        <p className="success">Added {done.imported} unit{done.imported === 1 ? "" : "s"} to stock.
+          {done.problem_count > 0 && ` ${done.problem_count} row${done.problem_count === 1 ? " was" : "s were"} left out (listed below).`}</p>
+      ) : (
+        <>
+          <p>Use a CSV or Excel file with the columns <strong>Vehicle</strong>, <strong>Chassis number</strong>,
+            Engine number and Colour. Separate <strong>Model</strong> and <strong>Variant</strong> columns work too.</p>
+          <p className="small">Template:{" "}
+            <button type="button" className="link" onClick={() => template.mutate("xlsx")}>Excel</button>{" · "}
+            <button type="button" className="link" onClick={() => template.mutate("csv")}>CSV</button>
+            <span className="muted"> (the Excel one lists your vehicle names)</span></p>
+          <label>File<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            onChange={(e) => pick(e.target.files?.[0])} /></label>
+          {check.isPending && <p className="muted">Checking the file…</p>}
+          {result && (
+            <p><strong>{result.ok_count}</strong> ready to add{result.problem_count > 0 &&
+              <>, <strong>{result.problem_count}</strong> with problems (these will be left out)</>}.
+              {" "}Nothing is saved until you press Import.</p>
+          )}
+        </>
+      )}
+      {problems.length > 0 && (
+        <table>
+          <thead><tr><th className="num">Row</th><th>Vehicle</th><th>Chassis</th><th>Problem</th></tr></thead>
+          <tbody>{problems.slice(0, 200).map((r) => (
+            <tr key={r.row}><td className="num">{r.row}</td><td>{r.vehicle || "—"}</td><td>{r.chassis_number || "—"}</td><td>{r.problem}</td></tr>
+          ))}</tbody>
+        </table>
+      )}
+      {problems.length > 200 && <p className="muted small">Showing the first 200 problems.</p>}
+      <ErrorText error={check.error ?? run.error ?? template.error} />
+    </Modal>
   );
 }
 
