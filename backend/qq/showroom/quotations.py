@@ -8,14 +8,14 @@ A quotation whose stored history fails its integrity check can't be viewed, prin
 (500 AUDIT_INTEGRITY_COMPROMISED); its history stays readable so the problem can be investigated.
 """
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, text
 
-from qq.types import Day, Text
+from qq.types import Day, Moment, Text
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES
@@ -68,8 +68,9 @@ class QuotationIn(BaseModel):
     # Used when creating only: the lead to add this quotation to (else found or started automatically),
     # and an optional call-back and test ride to book on that lead.
     lead_id: uuid.UUID | None = None
-    call_back_at: datetime | None = None
-    test_ride_at: datetime | None = None
+    call_back_at: Moment | None = None
+    test_ride_at: Moment | None = None
+    source: str | None = Field(None, max_length=60)  # how the customer found the showroom
 
     @model_validator(mode="after")
     def _distinct(self):
@@ -208,7 +209,7 @@ async def create(body: QuotationIn, response: Response, ctx: Ctx = Depends(busin
     from qq.showroom.quotation_lead import attach
 
     lead = await attach(ctx, quote, body.variant_id, lead_id=body.lead_id, call_back_at=body.call_back_at,
-                        test_ride_at=body.test_ride_at)
+                        test_ride_at=body.test_ride_at, source=body.source)
     await ctx.db.commit()
     return ok({**await _view(ctx, quote, response), "lead": lead})
 

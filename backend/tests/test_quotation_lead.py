@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from tests.conftest import H
+from tests.test_insights import on_plan
 from tests.test_leads import L, new_lead, team
 from tests.test_quotations import B, quote
 
@@ -23,17 +24,19 @@ async def leads_of(showroom, token, customer_id):
 async def test_first_quotation_starts_a_lead_and_the_next_reuses_it(admin, showroom):
     s = await team(admin, showroom)
     await own_customer(showroom, s, s.sp1["tok"])
-    q1 = await quote(showroom, s.sp1["tok"], s)
+    q1 = await quote(showroom, s.sp1["tok"], s, source=" Walk-in ")
     assert q1["lead"]["created"] is True and q1["lead"]["status"] == "CONTACTED"
     [lead] = await leads_of(showroom, s.sp1["tok"], s.customer["id"])
-    assert (lead["assigned_to"], lead["source"], lead["interested_variant_id"]) == (s.sp1["mid"], "Quotation", s.std["id"])
+    assert (lead["assigned_to"], lead["source"], lead["interested_variant_id"]) == (s.sp1["mid"], "Walk-in", s.std["id"])
     assert lead["quotation_ids"] == [q1["id"]]
-    q2 = await quote(showroom, s.sp1["tok"], s, variant_id=s.dlx["id"])
+    q2 = await quote(showroom, s.sp1["tok"], s, variant_id=s.dlx["id"], source="Website")  # the first source stays
     assert q2["lead"] == {**q2["lead"], "id": lead["id"], "created": False}
     [lead] = await leads_of(showroom, s.sp1["tok"], s.customer["id"])
-    assert lead["quotation_ids"] == [q1["id"], q2["id"]]
+    assert lead["quotation_ids"] == [q1["id"], q2["id"]] and lead["source"] == "Walk-in"
     acts = (await showroom.get(f"{L}/{lead['id']}/activity", headers=H(s.sp1["tok"]))).json()["data"]
     assert [a["action"] for a in acts].count("QUOTATION_LINKED") == 2
+    # The move to CONTACTED is on record, once: that is what response-time figures count as the first contact.
+    assert [a["details"]["to"] for a in acts if a["action"] == "LEAD_STATUS_CHANGED"] == ["CONTACTED"]
 
 
 async def test_an_existing_new_lead_moves_to_contacted(admin, showroom):
@@ -41,8 +44,18 @@ async def test_an_existing_new_lead_moves_to_contacted(admin, showroom):
     await own_customer(showroom, s, s.sp1["tok"])
     lead = await new_lead(showroom, s.sp1["tok"], s.customer["id"])
     assert lead["status"] == "NEW"
-    q = await quote(showroom, s.sp1["tok"], s)
+    q = await quote(showroom, s.sp1["tok"], s, source="Referral")
     assert q["lead"]["id"] == lead["id"] and q["lead"]["status"] == "CONTACTED"
+    [lead] = await leads_of(showroom, s.sp1["tok"], s.customer["id"])
+    assert lead["source"] == "Referral"  # it had none
+
+
+async def test_response_time_counts_a_lead_started_by_a_quotation_as_contacted(admin, showroom):
+    s = await team(admin, showroom)
+    await on_plan(admin, s, {"analytics.response_time": True}, price="2000.00")
+    await quote(showroom, s.owner, s)
+    got = (await showroom.get(f"{B}/insights/response-time", headers=H(s.owner))).json()["data"]
+    assert (got["included"], got["leads"], got["contacted"], got["waiting"]) == (True, 1, 1, 0)
 
 
 async def test_closed_leads_and_other_peoples_leads(admin, showroom):

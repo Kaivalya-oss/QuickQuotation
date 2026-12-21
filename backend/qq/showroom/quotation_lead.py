@@ -29,8 +29,8 @@ def _future(when: datetime | None, what: str) -> datetime | None:
     return when
 
 
-async def _find_or_start(ctx: Ctx, quote: Quotation, variant_id: uuid.UUID,
-                         lead_id: uuid.UUID | None) -> tuple[Lead, bool]:
+async def _find_or_start(ctx: Ctx, quote: Quotation, variant_id: uuid.UUID, lead_id: uuid.UUID | None,
+                         source: str | None) -> tuple[Lead, bool]:
     if lead_id is not None:
         lead = await get_lead(ctx, lead_id, lock=True)
         may_work_on(ctx, lead)
@@ -46,26 +46,31 @@ async def _find_or_start(ctx: Ctx, quote: Quotation, variant_id: uuid.UUID,
     if lead is not None:
         return lead, False
     lead = Lead(customer_id=quote.customer_id, created_by_membership_id=ctx.mid, assigned_to_membership_id=ctx.mid,
-                status="CONTACTED", source="Quotation", interested_variant_id=variant_id)
+                status="NEW", source=source, interested_variant_id=variant_id)
     ctx.db.add(lead)
     await ctx.db.flush()
     activity(ctx, subject_type="LEAD", subject_id=lead.id, lead_id=lead.id, action="LEAD_CREATED",
-             details={"assigned_to": str(ctx.mid), "source": "Quotation", "from_quotation": quote.quotation_number})
+             details={"assigned_to": str(ctx.mid), "source": source, "from_quotation": quote.quotation_number})
     return lead, True
 
 
 async def attach(ctx: Ctx, quote: Quotation, variant_id: uuid.UUID, *, lead_id: uuid.UUID | None = None,
-                 call_back_at: datetime | None = None, test_ride_at: datetime | None = None) -> dict:
+                 call_back_at: datetime | None = None, test_ride_at: datetime | None = None,
+                 source: str | None = None) -> dict:
     call_back_at = _future(call_back_at, "call-back")
     test_ride_at = _future(test_ride_at, "test ride")
-    lead, created = await _find_or_start(ctx, quote, variant_id, lead_id)
+    source = (source or "").strip() or None
+    lead, created = await _find_or_start(ctx, quote, variant_id, lead_id, source)
+    # Recorded as a status change for new leads too: response-time figures read the first contact from it.
+    if lead.status == "NEW":
+        lead.status = "CONTACTED"
+        activity(ctx, subject_type="LEAD", subject_id=lead.id, lead_id=lead.id, action="LEAD_STATUS_CHANGED",
+                 details={"from": "NEW", "to": "CONTACTED", "reason": f"Quotation {quote.quotation_number} made"})
     if not created:
-        if lead.status == "NEW":
-            lead.status = "CONTACTED"
-            activity(ctx, subject_type="LEAD", subject_id=lead.id, lead_id=lead.id, action="LEAD_STATUS_CHANGED",
-                     details={"from": "NEW", "to": "CONTACTED", "reason": f"Quotation {quote.quotation_number} made"})
         if lead.interested_variant_id is None:
             lead.interested_variant_id = variant_id
+        if not (lead.source or "").strip():
+            lead.source = source  # a source already recorded is never replaced
         lead.version += 1
     ctx.db.add(LeadQuotation(lead_id=lead.id, quotation_id=quote.id, linked_by_membership_id=ctx.mid))
     activity(ctx, subject_type="LEAD", subject_id=lead.id, lead_id=lead.id, action="QUOTATION_LINKED",

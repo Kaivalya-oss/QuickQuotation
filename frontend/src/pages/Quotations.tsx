@@ -6,6 +6,7 @@ import type { Accessory, Customer, Offer, Quotation, QuotationLead } from "../ap
 import { day, rupees } from "../components/format";
 import { Empty, ErrorText, PageHeader, Pager, Status } from "../components/ui";
 
+import { SOURCES } from "../components/source";
 import { useVariants, vehicleName } from "./Vehicles";
 
 const STATUSES = ["DRAFT", "ISSUED", "SENT", "ACCEPTED", "REJECTED", "EXPIRED", "CANCELLED"];
@@ -91,6 +92,7 @@ export function QuotationNew() {
   const [paymentMode, setPaymentMode] = useState<"CASH" | "FINANCE">("CASH");
   const [validUntil, setValidUntil] = useState("");
   const [notes, setNotes] = useState("");
+  const [source, setSource] = useState("");
   const [callBack, setCallBack] = useState("");
   const [testRide, setTestRide] = useState("");
   const iso = (local: string) => (local ? new Date(local).toISOString() : null);
@@ -115,7 +117,7 @@ export function QuotationNew() {
       compare_company_discount: compare ? compare.company : null,
       custom_items: custom.filter((c) => c.label && c.amount), payment_mode: paymentMode,
       valid_until: validUntil || null, notes: notes || null,
-      lead_id: fromLead, call_back_at: iso(callBack), test_ride_at: iso(testRide),
+      lead_id: fromLead, source: source || null, call_back_at: iso(callBack), test_ride_at: iso(testRide),
     } });
     },
     onSuccess: (q) => {
@@ -164,6 +166,18 @@ export function QuotationNew() {
             </>
           )}
         </section>
+
+        {!fromLead && (
+          <section className="card stack">
+            <label>How did they find us?
+              <select value={source} onChange={(e) => setSource(e.target.value)}>
+                <option value="">Not asked</option>
+                {SOURCES.map((x) => <option key={x} value={x}>{x}</option>)}
+              </select>
+            </label>
+            <p className="muted small">Saved on the customer's lead. A source already recorded there is kept.</p>
+          </section>
+        )}
 
         <OptionEditor title="Vehicle" value={main} onChange={setMain} exclude={compare?.variant_id} />
         {compare ? (

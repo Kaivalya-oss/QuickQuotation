@@ -9,6 +9,7 @@ import { Empty, ErrorText, Modal, PageHeader, Pager, Status } from "../component
 import { useCustomerSearch } from "./Customers";
 import { FollowUpForm } from "./FollowUps";
 import { TestRideForm } from "./TestRides";
+import { SOURCE_LIST, SourceSuggestions } from "../components/source";
 import { useVariants, vehicleName } from "./Vehicles";
 
 // Approved rules: forward only (skipping allowed), any open lead can be lost; BOOKED and LOST are final.
@@ -91,7 +92,8 @@ function LeadForm({ onClose, onSaved }: { onClose: () => void; onSaved: (l: Lead
       )}
       <AssigneeSelect value={d.assigned_to} onChange={(v) => setD({ ...d, assigned_to: v })} allowNone />
       <div className="grid-2">
-        <label>Source<input value={d.source} onChange={(e) => setD({ ...d, source: e.target.value })} placeholder="Walk-in, call…" /></label>
+        <label>Source<input value={d.source} maxLength={60} list={SOURCE_LIST} placeholder="Walk-in, phone call…"
+          onChange={(e) => setD({ ...d, source: e.target.value })} /><SourceSuggestions /></label>
         <label>Interested in
           <select value={d.interested_variant_id} onChange={(e) => setD({ ...d, interested_variant_id: e.target.value })}>
             <option value="">—</option>
@@ -225,8 +227,8 @@ function EditLeadDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => 
   });
   return (
     <Modal open title="Edit lead" onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
-      <label>Source<input value={d.source} maxLength={60} placeholder="Walk-in, phone call, website…"
-        onChange={(e) => setD({ ...d, source: e.target.value })} /></label>
+      <label>Source<input value={d.source} maxLength={60} list={SOURCE_LIST} placeholder="Walk-in, phone call, website…"
+        onChange={(e) => setD({ ...d, source: e.target.value })} /><SourceSuggestions /></label>
       <label>Interested in
         <select value={d.interested_variant_id} onChange={(e) => setD({ ...d, interested_variant_id: e.target.value })}>
           <option value="">Not decided</option>
