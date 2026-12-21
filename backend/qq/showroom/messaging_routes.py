@@ -4,7 +4,8 @@
   never a second one (it doesn't guarantee exactly-once delivery by the provider; ARCHITECTURE §3.8).
 - Who: the Owner for any quotation, everyone else for their own (as for editing).
 - The quotation must be issued first; the stored PDF for its current version is attached.
-- Plan: the channel must be included, and the monthly allowance is a hard stop with no override.
+- Plan: the channel must be included. Past the monthly allowance each message takes one credit (control/credits.py);
+  with none left, sending stops.
 - WhatsApp needs the customer's recorded consent and no opt-out. Quiet hours don't apply: a quotation a staff
   member chooses to send isn't an automated message.
 """
@@ -15,9 +16,10 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from qq.control.credits import bought
 from qq.errors import conflict, ok
-from qq.messaging.policy import (FEATURE_KEYS, LIMIT_KEYS, check_recipient, counts, ensure_room, lock_usage,
-                                 period_bounds, period_key, store_counts)
+from qq.messaging.policy import (FEATURE_KEYS, LIMIT_KEYS, allowance_used, check_recipient, counts, credits_used,
+                                 lock_usage, needs_credit, period_bounds, period_key, refresh_credits, store_counts)
 from qq.messaging.providers import NotConfigured, provider_for
 from qq.showroom.context import ALL_ROLES
 from qq.showroom.deps import Ctx, business
@@ -75,7 +77,8 @@ async def _send(ctx: Ctx, quotation_id: uuid.UUID, channel: str, key: str, overr
 
     limit, month = ctx.plan.limit(LIMIT_KEYS[channel]), period_key()
     usage = await lock_usage(ctx.control, ctx.caller.tenant_id, channel, month)  # serialises sends this month
-    ensure_room(channel, limit, await counts(ctx.db, channel, month))
+    on_credit = await needs_credit(ctx.control, ctx.db, ctx.caller.tenant_id, channel, limit,
+                                   await counts(ctx.db, channel, month))
 
     source = "EMAIL_DISPATCH" if channel == "EMAIL" else "WHATSAPP_DISPATCH"
     doc = await stored_document(ctx, quote, source)
@@ -86,7 +89,7 @@ async def _send(ctx: Ctx, quotation_id: uuid.UUID, channel: str, key: str, overr
     message = OutboundMessage(
         channel=channel, quotation_id=quote.id, document_id=doc.id, quotation_version=quote.version,
         customer_id=customer.id, sent_by_membership_id=ctx.mid, recipient=recipient, recipient_name=customer.name,
-        idempotency_key=key, template=template, period_key=month,
+        idempotency_key=key, template=template, period_key=month, uses_credit=on_credit,
         parameters={"customer_name": customer.name, "quotation_number": quote.quotation_number,
                     "vehicle_name": main.vehicle_label, "on_road_price": f"{main.final_price:.2f}",
                     "valid_until": quote.valid_until.isoformat() if quote.valid_until else None,
@@ -103,6 +106,8 @@ async def _send(ctx: Ctx, quotation_id: uuid.UUID, channel: str, key: str, overr
     ctx.log("MESSAGE_QUEUED", "outbound_message", message.id, details={"channel": channel})
     await ctx.db.commit()
     store_counts(usage, limit, await counts(ctx.db, channel, month))
+    if on_credit:
+        await refresh_credits(ctx.control, ctx.db, ctx.caller.tenant_id)
     await ctx.control.commit()
     return ok(message_dict(message))
 
@@ -137,6 +142,14 @@ async def messages(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROL
 @usage_router.get("/usage")
 async def usage(ctx: Ctx = Depends(business(*ALL_ROLES))):
     """This month's allowance per channel. Everyone can see it, so nobody is surprised by the hard stop."""
+    return ok({**await month_usage(ctx), "credits_left": await credits_left(ctx)})
+
+
+async def credits_left(ctx: Ctx) -> int:
+    return max(0, await bought(ctx.control, ctx.caller.tenant_id) - await credits_used(ctx.db))
+
+
+async def month_usage(ctx: Ctx) -> dict:
     month = period_key()
     _, resets = period_bounds(month)
     out = {}
@@ -145,5 +158,6 @@ async def usage(ctx: Ctx = Depends(business(*ALL_ROLES))):
         c = await counts(ctx.db, channel, month)
         out[channel.lower()] = {"included": ctx.plan.allows(FEATURE_KEYS[channel]), "period": month, "limit": limit,
                                 "consumed": c["consumed"], "reserved": c["reserved"],
-                                "remaining": max(0, limit - c["consumed"] - c["reserved"]), "resets_at": resets}
-    return ok(out)
+                                "on_credit": c["credit"],
+                                "remaining": max(0, limit - allowance_used(c)), "resets_at": resets}
+    return out

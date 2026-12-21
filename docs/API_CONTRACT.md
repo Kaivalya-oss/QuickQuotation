@@ -87,7 +87,7 @@ Standard Paginated Response `data`:
 | 403 | `FORBIDDEN` | Authenticated user lacks required role or ownership. |
 | 403 | `PLAN_FEATURE_NOT_INCLUDED` | Feature is denied by the showroom's subscription plan. |
 | 403 | `PLAN_STAFF_LIMIT` | Staff limit reached (`details: { limit: 10, count: 10 }`). |
-| 403 | `WHATSAPP_MONTHLY_QUOTA_EXHAUSTED` | Showroom monthly quota reached; hard-stop enforced `[PROPOSED]`. |
+| 403 | `WHATSAPP_MONTHLY_QUOTA_EXHAUSTED` | The month's allowance is used up and no message credits are left. `EMAIL_MONTHLY_QUOTA_EXHAUSTED` is the same for email. |
 | 403 | `SHOWROOM_SUSPENDED` | Showroom administratively suspended. |
 | 403 | `SHOWROOM_READ_ONLY` | Showroom in read-only state (e.g. post-grace cancellation). |
 | 403 | `SHOWROOM_NOT_READY` | Hosted database provisioning is not yet complete. |
@@ -585,9 +585,24 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `GET` | `/api/v1/showroom/subscription` | Owner | The showroom's plan, status, paid period and trial end. |
 | `GET` | `/api/v1/showroom/tenants/current/setup-status` | All | Whether the showroom's database is ready. |
 | `GET` | `/api/v1/showroom/tenants/current/database/health` | Owner, Head of Sales | Database health check for managers. |
-| `GET` | `/api/v1/showroom/plans` | Owner | Plans the Owner can ask to move to. |
+| `GET` | `/api/v1/showroom/plans` | Owner | Plans on offer. With online payments on, each says what choosing it means today (pay, add months, move up, move down later) and what it costs. |
+| `POST` | `/api/v1/showroom/plans/switch` | Owner | Moves to a cheaper plan when the paid period ends; nothing to pay now. |
+| `DELETE` | `/api/v1/showroom/plans/switch` | Owner | Cancels that move, unless months on the new plan are already paid for. |
 | `POST` | `/api/v1/showroom/plans/requests` | Owner | Asks the Platform Admin for a plan change. |
 | `POST` | `/api/v1/showroom/plans/requests/{request_id}/withdraw` | Owner | Withdraws a pending plan-change request. |
+
+### Online payments and message credits
+
+Only the background jobs service asks the payment provider whether an order was paid, and only it can change a
+subscription or add credits. A payment that no longer fits (`ATTENTION`) waits for the Platform Admin.
+
+| Method | Path | Roles | What it does |
+|---|---|---|---|
+| `POST` | `/api/v1/showroom/payments/orders` | Owner; Head of Sales for credits | Starts a payment for a plan (`plan_code`, `months`) or `credits`. `amount` is what the page showed; a different price is refused (`PRICE_CHANGED`). |
+| `GET` | `/api/v1/showroom/payments/orders/{order_id}` | Owner; Head of Sales for credits | The order's status: `CREATED`, `DONE`, `EXPIRED`, `ATTENTION` or `RESOLVED`. |
+| `POST` | `/api/v1/showroom/payments/orders/{order_id}/check` | Owner; Head of Sales for credits | Asks for the order to be checked next, after the payment page closes. |
+| `POST` | `/api/v1/showroom/payments/orders/{order_id}/pretend` | Owner; Head of Sales for credits | Development only: pays a test order. 404 with a real provider. |
+| `GET` | `/api/v1/showroom/credits` | Owner, Head of Sales | This month's allowance and month-end estimate, credits left, the credit price and past purchases. |
 
 ### Legal identity
 
@@ -618,7 +633,7 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `PUT` | `/api/v1/showroom/customer-reminders` | Owner, Head of Sales | Saves the reminder settings. |
 | `GET` | `/api/v1/public/reminders/{tenant_id}/{token}` | Public | Public page data for a customer's reminder link: what they're subscribed to. |
 | `POST` | `/api/v1/public/reminders/{tenant_id}/{token}/stop` | Public | Stops the customer's automatic reminders (a button on the page, not the link itself, since mail scanners open links). |
-| `GET` | `/api/v1/showroom/messaging/usage` | All | This month's allowance per channel. |
+| `GET` | `/api/v1/showroom/messaging/usage` | All | This month's allowance per channel, and the credits left. |
 
 ### Customers
 
@@ -806,6 +821,11 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `GET` | `/api/v1/admin/plan-requests` | Platform Admin | Plan-change requests from Owners (pending by default). |
 | `POST` | `/api/v1/admin/plan-requests/{request_id}/approve` | Platform Admin | Approves a plan change and applies it. |
 | `POST` | `/api/v1/admin/plan-requests/{request_id}/reject` | Platform Admin | Rejects a plan change with a reason. |
+| `GET` | `/api/v1/admin/credits` | Platform Admin | Messages and credits across all showrooms: used, left, month-end estimate, credits sold, and who will run short. |
+| `PUT` | `/api/v1/admin/credits/price` | Platform Admin | Sets the price of one credit; `null` stops selling them. |
+| `POST` | `/api/v1/admin/showrooms/{tenant_id}/credits` | Platform Admin | Adds credits to a showroom, with a reason. |
+| `GET` | `/api/v1/admin/online-payments` | Platform Admin | Online payments by status (those needing a decision by default). |
+| `POST` | `/api/v1/admin/online-payments/{order_id}/resolve` | Platform Admin | Notes what was done about a payment that couldn't be applied. Moves no money. |
 
 ### Platform Admin: legal identity
 

@@ -82,11 +82,13 @@ def advance(session: AsyncSession, sub: Subscription, at: datetime) -> list[str]
 
 def record_payment(session: AsyncSession, tenant: Tenant, sub: Subscription, plan: Plan, *, amount: Decimal,
                    months: int, method: str, reference: str, paid_at: datetime, override_reason: str | None,
-                   admin_id: uuid.UUID) -> tuple[SubscriptionPayment, str]:
+                   admin_id: uuid.UUID | None) -> tuple[SubscriptionPayment, str]:
     """Records a payment and starts or extends the paid period. Returns (payment, previous status).
-    Call with the subscription row locked."""
+    Call with the subscription row locked. Without an admin_id it was paid online, at the price of the day it was
+    ordered, so the amount isn't compared with today's price."""
+    actor = f"admin:{admin_id}" if admin_id else "online"
     expected = (plan.price * months).quantize(Decimal("0.01"))
-    if amount != expected and not (override_reason and override_reason.strip()):
+    if admin_id and amount != expected and not (override_reason and override_reason.strip()):
         raise AppError("AMOUNT_MISMATCH", f"{plan.name} for {months} month(s) is Rs {expected}. Give a reason to "
                                           "record a different amount.", 422,
                        {"expected": str(expected), "amount": str(amount)})
@@ -103,8 +105,8 @@ def record_payment(session: AsyncSession, tenant: Tenant, sub: Subscription, pla
     sub.current_period_end = end
     sub.status, sub.grace_until, sub.cancelled_at, sub.cancel_at_period_end = "ACTIVE", None, None, False
     if previous != "ACTIVE":
-        _event(session, sub, "STATUS_CHANGED", previous, "ACTIVE", f"admin:{admin_id}", f"Payment {reference}")
-    _event(session, sub, "PAYMENT_RECORDED", None, f"{amount} x{months}", f"admin:{admin_id}", reference)
+        _event(session, sub, "STATUS_CHANGED", previous, "ACTIVE", actor, f"Payment {reference}")
+    _event(session, sub, "PAYMENT_RECORDED", None, f"{amount} x{months}", actor, reference)
     return payment, previous
 
 

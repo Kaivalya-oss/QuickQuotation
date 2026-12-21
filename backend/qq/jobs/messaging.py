@@ -30,7 +30,7 @@ from sqlalchemy import or_, select
 from qq.control.db import control_sessionmaker
 from qq.control.models import Tenant, TenantDatabase
 from qq.errors import DatabaseUnavailable
-from qq.messaging.policy import refresh_cache
+from qq.messaging.policy import refresh_cache, refresh_credits
 from qq.messaging.reminders import compose, not_in_quiet_hours, still_wanted, stop_url
 from qq.messaging.providers import Message, NotConfigured, Permanent, Sent, Transient, Unknown, provider_for
 from qq.security import now
@@ -237,6 +237,7 @@ async def _refresh(tenant_id: uuid.UUID, touched: set[tuple[str, str]]) -> None:
     async with control_sessionmaker()() as control, await session_for(tenant_id) as db:
         for channel, month in touched:
             await refresh_cache(control, db, tenant_id, channel, month)
+        await refresh_credits(control, db, tenant_id)
         await control.commit()
 
 

@@ -53,7 +53,7 @@ const FIELD_NAMES: Record<string, string> = {
   ex_showroom_price: "Ex-showroom price", rto_price: "RTO price", other_charges: "Other charges",
   insurance_price: "Insurance price", valid_from: "Valid from", valid_to: "Valid to", valid_until: "Valid until",
   scheduled_at: "Date and time", from: "From date", to: "To date", date: "Date", page_size: "Rows per page",
-  gstin: "GSTIN", pan: "PAN", owner_email: "Owner's email", plan_code: "Plan", variant_id: "Vehicle",
+  gstin: "GSTIN", pan: "PAN", owner_email: "Owner's email", plan_code: "Plan", credit_price: "Price", credits: "Credits", variant_id: "Vehicle",
   variant_ids: "Vehicles", customer_id: "Customer", lead_id: "Lead", assigned_to: "Assigned to",
 };
 

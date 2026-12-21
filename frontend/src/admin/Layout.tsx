@@ -12,6 +12,7 @@ const NAV = [
   { to: "/subscriptions", label: "Subscriptions" },
   { to: "/plans", label: "Plans" },
   { to: "/plan-requests", label: "Plan requests" },
+  { to: "/credits", label: "Messages & credits" },
   { to: "/legal-requests", label: "Legal requests" },
   { to: "/activity", label: "Activity" },
   { to: "/security", label: "Security" },
@@ -37,11 +38,28 @@ export function usePendingPlanRequests() {
   });
 }
 
+/** Online payments that couldn't be applied and need a decision. */
+export function useStuckPayments() {
+  const signedIn = !!useAdminAuth().admin;
+  return useQuery({
+    queryKey: ["online-payments", "ATTENTION"],
+    queryFn: () => api<StuckPayment[]>(`${A}/online-payments?status=ATTENTION`),
+    enabled: signedIn,
+    refetchInterval: 120_000,
+  });
+}
+
+export interface StuckPayment {
+  id: string; tenant_id: string; showroom: string; kind: string; plan_code: string | null; credits: number | null;
+  amount: string; paid_at: string; problem: string; provider_payment_id: string;
+}
+
 export function AdminLayout() {
   const { admin, signOut, recoveryCodesLeft, setRecoveryCodesLeft } = useAdminAuth();
   const { pathname } = useLocation();
   const waiting: Record<string, number | undefined> = {
-    "/legal-requests": usePendingLegalRequests().data?.length, "/plan-requests": usePendingPlanRequests().data?.length };
+    "/legal-requests": usePendingLegalRequests().data?.length, "/plan-requests": usePendingPlanRequests().data?.length,
+    "/credits": useStuckPayments().data?.length };
   const menu = useMobileMenu();
 
   if (!admin) return <Navigate to="/login" replace />;

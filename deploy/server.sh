@@ -4,6 +4,7 @@
 #   prepare          once, on a new Ubuntu server: Docker, spare memory, automatic security updates
 #   configure        asks for the settings and makes the passwords (run again to change a setting)
 #   deploy           builds and starts this version; also installs an update (it backs up first)
+#   payments         turns online payments on or off (needs a live Razorpay account)
 #   create-admin     creates your Platform Admin sign-in
 #   reset-admin-password  if you forget the admin password
 #   reset-admin-mfa  if you lose your phone and the recovery codes
@@ -135,6 +136,17 @@ CONF
   say "Ready. Next: sudo qq configure"
 }
 
+payments() {
+  need_config
+  say "Online payments (now: $(value PAYMENTS_BACKEND | grep . || echo off))"
+  ask PAYMENTS_BACKEND "Type razorpay to turn them on, or off" '^(razorpay|off)$' off
+  if [ "$(value PAYMENTS_BACKEND)" = razorpay ]; then
+    ask RAZORPAY_KEY_ID "Key ID, from Razorpay's Live mode (starts with rzp_live_)" '^rzp_live_[A-Za-z0-9]+$'
+    ask_secret RAZORPAY_KEY_SECRET "Key secret (from the same place)"
+  fi
+  say "Saved. Run 'start' to use it."
+}
+
 configure() {
   say "Settings (press Enter to keep the value in brackets)"
   ask DOMAIN "Your web address, without www (example.in)" '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]+$'
@@ -232,7 +244,7 @@ recover() {
 
 cmd="${1:-help}"; shift || true
 case "$cmd" in
-  prepare|configure|deploy|status|restore|recover) "$cmd" "$@" ;;
+  prepare|configure|payments|deploy|status|restore|recover) "$cmd" "$@" ;;
   recovery-sheet) recovery_sheet ;;
   create-admin)
     need_config; read -rp "Your email: " email

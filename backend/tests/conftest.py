@@ -60,10 +60,10 @@ def as_role(role: str, fn):
 
 
 from qq import mail  # noqa: E402
-from qq.jobs import cleanup, messaging, reminders, subscriptions  # noqa: E402
+from qq.jobs import cleanup, messaging, payments, reminders, subscriptions  # noqa: E402
 from qq.provisioning import removal, worker  # noqa: E402
 
-for _job in (cleanup, messaging, reminders, subscriptions):
+for _job in (cleanup, messaging, payments, reminders, subscriptions):
     _job.run_once = as_role("qq_jobs", _job.run_once)
 worker.provision = as_role("qq_provisioning", worker.provision)
 worker.run_once = as_role("qq_provisioning", worker.run_once)

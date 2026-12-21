@@ -248,3 +248,21 @@ async def test_a_service_running_as_the_owner_is_refused_in_production(monkeypat
     for role in GRANTS:
         monkeypatch.setattr("qq.control.db.control_engine", lambda role=role: _engines[role])
         await process.check_database_role("api")
+
+
+def test_online_payment_settings():
+    live = {"PAYMENTS_BACKEND": "razorpay", "RAZORPAY_KEY_ID": "rzp_live_x", "RAZORPAY_KEY_SECRET": "s"}
+    assert found("api", **live) == found("jobs", **live) == ""
+    assert "live key" in found("api", **{**live, "RAZORPAY_KEY_ID": "rzp_test_x"})
+    assert "both needed" in found("jobs", **{**live, "RAZORPAY_KEY_SECRET": ""})
+    assert "must not be test" in found("api", PAYMENTS_BACKEND="test")
+    for service in ("admin-api", "provisioning"):
+        assert "RAZORPAY_KEY_SECRET must not be given" in found(service, RAZORPAY_KEY_SECRET="s")
+
+
+async def test_the_web_facing_service_cannot_give_plans_or_credits_away():
+    for statement in ("INSERT INTO credit_entries (tenant_id, credits) VALUES (gen_random_uuid(), 5)",
+                      "INSERT INTO subscription_payments (amount) VALUES (1)",
+                      "UPDATE online_orders SET status = 'DONE'", "UPDATE online_orders SET amount = 1",
+                      "UPDATE billing_settings SET credit_price = 0.01", "UPDATE plan_switches SET plan_code = 'X'"):
+        assert await _refused("qq_api", statement), statement

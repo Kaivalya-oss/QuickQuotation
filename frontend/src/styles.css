@@ -275,3 +275,11 @@ dl.facts + h3 { margin-top: 1rem; }
   .pair-list li > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .pair-bar .funnel-track { grid-column: 1; grid-row: 1; }
 }
+
+.meter { margin: 0.9rem 0; }
+.meter-head { display: flex; justify-content: space-between; gap: 1rem; }
+.meter-track { height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--muted) 18%, transparent); overflow: hidden; margin: 0.35rem 0; }
+.meter-track > span { display: block; height: 100%; border-radius: 5px; background: var(--accent); }
+.meter-track.warn > span { background: var(--warn); }
+.meter p { margin: 0; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }

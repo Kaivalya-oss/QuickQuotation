@@ -78,6 +78,9 @@ def create_showroom_app() -> FastAPI:
     app.include_router(customer_reminders.public_router, prefix="/api/v1")
     from qq.showroom import messaging_routes
 
+    from qq.showroom import payments
+
+    app.include_router(payments.router, prefix="/api/v1/showroom")
     app.include_router(messaging_routes.usage_router, prefix="/api/v1/showroom")
     app.include_router(messaging_routes.router, prefix="/api/v1")
     from qq.showroom import (catalogue_routes, customers, follow_ups, insights, leads, notifications, quotations,
@@ -112,6 +115,9 @@ def create_admin_app() -> FastAPI:
     from qq.admin import plan_requests as admin_plan_requests
 
     router.include_router(admin_plan_requests.router)
+    from qq.admin import credits as admin_credits
+
+    router.include_router(admin_credits.router)
 
     @router.get("/me")
     async def me(ctx: admin_auth.AdminContext = Depends(admin_auth.current_admin)):

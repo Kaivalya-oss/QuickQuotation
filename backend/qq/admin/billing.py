@@ -15,7 +15,8 @@ from qq.control.billing import billing_view, payment_dict, record_payment
 from qq.control.billing_notices import queue_notice
 from qq.control.db import control_session
 from qq.control.entitlements import standing_of
-from qq.control.models import Plan, Subscription, SubscriptionEvent, SubscriptionPayment, Tenant
+from qq.control.models import Plan, PlanSwitch, Subscription, SubscriptionEvent, SubscriptionPayment, Tenant
+from qq.control.orders import paid_up
 from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 
@@ -52,7 +53,10 @@ async def add_payment(tenant_id: uuid.UUID, body: PaymentIn, ctx: AdminContext =
     tenant, sub = await _locked(session, tenant_id)
     if tenant.status == "CLOSED":
         raise conflict("This showroom is closed. Reopen it before recording a payment.")
-    plan = (await session.execute(select(Plan).where(Plan.code == sub.plan_code))).scalar_one()
+    # Months added while a cheaper plan is waiting for the period end are months on that plan.
+    switch = await session.get(PlanSwitch, tenant_id) if paid_up(sub, now()) else None
+    plan = (await session.execute(select(Plan).where(Plan.code == (switch.plan_code if switch else sub.plan_code))))\
+        .scalar_one()
     paid_at = body.paid_at or now()
     if paid_at.tzinfo is None:
         raise AppError("VALIDATION_ERROR", "paid_at must include a timezone offset.", 422)

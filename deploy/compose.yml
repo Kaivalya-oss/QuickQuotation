@@ -34,6 +34,12 @@ x-mail: &mail
   EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:?}
   APP_BASE_URL: https://app.${DOMAIN:?}
 
+# "off" until there is a Razorpay account: Owners then ask for a plan, and payments are recorded by hand.
+x-payments: &payments
+  PAYMENTS_BACKEND: ${PAYMENTS_BACKEND:-off}
+  RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+  RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+
 services:
   web:
     <<: *service
@@ -58,7 +64,7 @@ services:
     <<: *app
     build: ../backend
     environment:
-      <<: [*env, *mail]
+      <<: [*env, *mail, *payments]
       CONTROL_DB_USER: qq_api
       CONTROL_DB_PASSWORD: ${API_DB_PASSWORD:?}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
@@ -94,7 +100,7 @@ services:
   jobs:
     <<: *app
     environment:
-      <<: [*env, *mail]
+      <<: [*env, *mail, *payments]
       CONTROL_DB_USER: qq_jobs
       CONTROL_DB_PASSWORD: ${JOBS_DB_PASSWORD:?}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}

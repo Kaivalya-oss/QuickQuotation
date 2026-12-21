@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (ARRAY, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer,
-                        Numeric, String, Text, UniqueConstraint, func, text)
+                        Numeric, SmallInteger, String, Text, UniqueConstraint, func, text)
 from sqlalchemy.dialects.postgresql import CITEXT, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -370,6 +370,8 @@ class TenantMessageUsage(ControlBase):
     messages_reserved: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     messages_consumed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     messages_failed: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # How many of the reserved and consumed ones were paid for with a credit.
+    messages_on_credit: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -382,8 +384,8 @@ class SubscriptionPayment(ControlBase):
     __tablename__ = "subscription_payments"
     __table_args__ = (
         CheckConstraint("amount >= 0", name="ck_subscription_payments_amount"),
-        CheckConstraint("months BETWEEN 1 AND 12", name="ck_subscription_payments_months"),
-        CheckConstraint("method IN ('UPI','BANK_TRANSFER','CASH','CHEQUE','CARD','OTHER')",
+        CheckConstraint("months BETWEEN 0 AND 12", name="ck_subscription_payments_months"),
+        CheckConstraint("method IN ('UPI','BANK_TRANSFER','CASH','CHEQUE','CARD','OTHER','ONLINE')",
                         name="ck_subscription_payments_method"),
         CheckConstraint("period_end > period_start", name="ck_subscription_payments_period"),
         UniqueConstraint("tenant_id", "reference", name="uq_subscription_payments_reference"),
@@ -415,4 +417,88 @@ class SubscriptionNotice(ControlBase):
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+
+# ---------- online payments, message credits, scheduled plan switches ----------
+
+class BillingSettings(ControlBase):
+    """One row (id = 1), set by the Platform Admin. No price: credits aren't on sale."""
+    __tablename__ = "billing_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_billing_settings_single_row"),
+                      CheckConstraint("credit_price > 0", name="ck_billing_settings_credit_price"))
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, server_default="1")
+    credit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    updated_at: Mapped[datetime] = _updated()
+
+
+class OnlineOrder(ControlBase):
+    """Something a showroom set out to pay for online. The showroom API only creates orders; the jobs service checks
+    them with the provider and applies them. ATTENTION: paid, but it no longer fits, so the Platform Admin decides."""
+    __tablename__ = "online_orders"
+    __table_args__ = (
+        CheckConstraint("amount >= 1", name="ck_online_orders_amount"),
+        CheckConstraint("status IN ('CREATED','DONE','EXPIRED','ATTENTION','RESOLVED')", name="ck_online_orders_status"),
+        CheckConstraint("(kind = 'CREDITS' AND credits > 0) OR (kind = 'PLAN' AND plan_code IS NOT NULL AND "
+                        "months BETWEEN 1 AND 12) OR (kind = 'UPGRADE' AND plan_code IS NOT NULL AND from_plan IS "
+                        "NOT NULL AND from_period_end IS NOT NULL)", name="ck_online_orders_kind"),
+        Index("idx_online_orders_check", "next_check_at", postgresql_where=text("status = 'CREATED'")),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False,
+                                                 index=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    plan_code: Mapped[str | None] = mapped_column(String(40))
+    from_plan: Mapped[str | None] = mapped_column(String(40))
+    from_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    months: Mapped[int | None] = mapped_column(Integer)
+    credits: Mapped[int | None] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="INR")
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="CREATED")
+    provider: Mapped[str] = mapped_column(String(10), nullable=False)
+    provider_order_id: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)
+    provider_payment_id: Mapped[str | None] = mapped_column(String(60), unique=True)
+    requested_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)  # membership id
+    next_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    problem: Mapped[str | None] = mapped_column(Text)
+    resolution: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+class CreditEntry(ControlBase):
+    """Append-only: credits bought online (order_id) or given by the Platform Admin (added_by and reason)."""
+    __tablename__ = "credit_entries"
+    __table_args__ = (
+        CheckConstraint("credits > 0", name="ck_credit_entries_positive"),
+        CheckConstraint("order_id IS NOT NULL OR (added_by IS NOT NULL AND reason IS NOT NULL)",
+                        name="ck_credit_entries_origin"),
+    )
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False,
+                                                 index=True)
+    credits: Mapped[int] = mapped_column(Integer, nullable=False)
+    order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("online_orders.id"), unique=True)
+    added_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+class TenantCreditUsage(ControlBase):
+    """How many credits a showroom's messages have used: a copy of its own records (control/credits.py)."""
+    __tablename__ = "tenant_credit_usage"
+    __table_args__ = (CheckConstraint("credits_used >= 0", name="ck_tenant_credit_usage"),)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    credits_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    updated_at: Mapped[datetime] = _updated()
+
+
+class PlanSwitch(ControlBase):
+    """An Owner's move to a cheaper plan, waiting for the end of the period already paid for."""
+    __tablename__ = "plan_switches"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    plan_code: Mapped[str] = mapped_column(ForeignKey("plans.code", onupdate="CASCADE"), nullable=False)
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    requested_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = _created()

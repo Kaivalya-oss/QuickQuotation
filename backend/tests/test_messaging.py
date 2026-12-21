@@ -18,8 +18,8 @@ def key() -> dict:
     return {"Idempotency-Key": f"k-{uuid.uuid4().hex}"}
 
 
-async def messaging_showroom(admin, showroom, email_limit=10, whatsapp_limit=10):
-    s = await team(admin, showroom)
+async def messaging_showroom(admin, showroom, email_limit=10, whatsapp_limit=10, tok=None):
+    s = await team(admin, showroom, tok)
     code = await plan(admin, s.tok, {"comm.email": True, "comm.whatsapp": True,
                                      "comm.email_monthly_messages": email_limit,
                                      "comm.whatsapp_monthly_messages": whatsapp_limit})

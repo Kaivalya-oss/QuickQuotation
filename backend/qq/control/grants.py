@@ -22,6 +22,9 @@ GRANTS: dict[str, dict[str, str]] = {
         "password_resets": "S I D",
         "tenants": "S U", "tenant_memberships": "S I U", "tenant_databases": "S",
         "plans": "S", "plan_entitlements": "S", "subscriptions": "S", "subscription_payments": "S",
+        # Orders only ask: the jobs service checks the money and changes the subscription.
+        "billing_settings": "S", "online_orders": "S I U(next_check_at,provider_payment_id)", "credit_entries": "S",
+        "tenant_credit_usage": "S I U", "plan_switches": "S I D",
         "tenant_legal_identity": "S", "legal_identity_change_requests": "S I U", "plan_change_requests": "S I U",
         "tenant_message_usage": "S I U",
         "platform_audit_log": _AUDIT_WRITE,
@@ -32,7 +35,9 @@ GRANTS: dict[str, dict[str, str]] = {
         "tenants": "S I U", "tenant_memberships": "S I U", "tenant_databases": "S I U",
         "plans": "S I U", "plan_entitlements": "S I U D", "subscriptions": "S I U", "subscription_events": "S I",
         "subscription_payments": "S I", "subscription_notices": "S I", "tenant_legal_identity": "S I U",
-        "legal_identity_change_requests": "S U", "plan_change_requests": "S U",
+        "legal_identity_change_requests": "S U", "plan_change_requests": "S U", "plan_switches": "S D",
+        "tenant_message_usage": "S", "tenant_credit_usage": "S", "billing_settings": "S I U", "credit_entries": "S I",
+        "online_orders": "S U",
         "platform_audit_log": "S I",
     },
     "qq_jobs": {
@@ -40,7 +45,9 @@ GRANTS: dict[str, dict[str, str]] = {
         "admin_sessions": "S(id,expires_at,revoked_at) D", "login_throttle": "S D",
         "password_resets": "S(expires_at) D",
         "tenants": "S", "tenant_memberships": "S", "tenant_databases": "S", "plans": "S", "plan_entitlements": "S",
-        "subscriptions": "S U", "subscription_events": "S I", "subscription_notices": "S I U",
+        "subscriptions": "S I U", "subscription_events": "S I", "subscription_notices": "S I U",
+        "subscription_payments": "S I", "online_orders": "S U", "credit_entries": "S I", "plan_switches": "S D",
+        "plan_change_requests": "S U", "tenant_credit_usage": "S I U",
         "tenant_message_usage": "S I U", "platform_audit_log": _AUDIT_WRITE,
     },
     "qq_provisioning": {
@@ -48,7 +55,8 @@ GRANTS: dict[str, dict[str, str]] = {
         # Deleting a closed showroom's people and requests (provisioning/removal.py).
         "tenant_memberships": "S D", "user_accounts": "S(id) D", "user_sessions": "S(tenant_id) D",
         "legal_identity_change_requests": "S(tenant_id) D", "plan_change_requests": "S(tenant_id) D",
-        "tenant_message_usage": "S(tenant_id) D",
+        "tenant_message_usage": "S(tenant_id) D", "tenant_credit_usage": "S(tenant_id) D",
+        "plan_switches": "S(tenant_id) D",
     },
 }
 OWNER_ROLE = "qq_control"

@@ -22,7 +22,7 @@
 	}
 }
 
-# {args[0]}: the built app's folder. {args[1]}: its API.
+# {args[0]}: the built app's folder. {args[1]}: its API. {args[2]}: other sites its pages may use (the payment page).
 (app) {
 	import common
 	header X-Robots-Tag "noindex, nofollow"
@@ -44,18 +44,18 @@
 		encode zstd gzip
 		root * {args[0]}
 		header Cache-Control no-cache
-		header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		header Content-Security-Policy "default-src 'self'; script-src 'self' {args[2]}; connect-src 'self' {args[2]}; img-src 'self' data: blob: {args[2]}; style-src 'self' 'unsafe-inline'; object-src 'self' blob:; frame-src 'self' blob: {args[2]}; frame-ancestors 'none'; base-uri 'none'; form-action 'self' {args[2]}"
 		try_files {path} /index.html
 		file_server
 	}
 }
 
 app.{$DOMAIN} {
-	import app /srv/app api:8000
+	import app /srv/app api:8000 https://*.razorpay.com
 }
 
 admin.{$DOMAIN} {
-	import app /srv/admin admin-api:8000
+	import app /srv/admin admin-api:8000 ""
 }
 
 {$DOMAIN} {

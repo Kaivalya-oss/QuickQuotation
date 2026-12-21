@@ -20,6 +20,7 @@ NEEDS = {
     "jobs": {"SECRETS_MASTER_KEY"},
     "provisioning": {"PROVISIONER_DB_PASSWORD", "SECRETS_MASTER_KEY", "SECRETS_OWNER_KEY"},
 }
+TAKES_PAYMENTS = {"api", "jobs"}
 SENDS_EMAIL = {"api", "admin-api", "jobs"}
 TLS_MODES = ("require", "verify-ca", "verify-full")
 MIN_SECRET = 32
@@ -40,8 +41,18 @@ def problems(process: str, s: Settings, mail=None) -> list[str]:
     held = {name: getattr(s, attr).get_secret_value() for name, attr in SECRETS.items()
             if getattr(s, attr) is not None and getattr(s, attr).get_secret_value()}
     out = [f"{name} is missing" for name in sorted(needs - held.keys())]
+    payment_secret = s.razorpay_key_secret.get_secret_value() if s.razorpay_key_secret else ""
+    razorpay = process in TAKES_PAYMENTS and s.payments_backend == "razorpay"
+    if razorpay and not (s.razorpay_key_id and payment_secret):
+        out.append("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are both needed")
     if not s.is_production:
         return out
+    if s.payments_backend == "test":
+        out.append("PAYMENTS_BACKEND must not be test: plans and credits would be free")
+    if razorpay and s.razorpay_key_id and not s.razorpay_key_id.startswith("rzp_live_"):
+        out.append("RAZORPAY_KEY_ID must be a live key: test payments would give plans and credits away")
+    if payment_secret and process not in TAKES_PAYMENTS:
+        out.append("RAZORPAY_KEY_SECRET must not be given to this service")
     out += [f"{name} must not be given to this service" for name in sorted(held.keys() - needs)]
     out += [f"{name} is too short (use {MIN_SECRET} characters or more)"
             for name in sorted(needs & held.keys()) if len(held[name]) < MIN_SECRET]

@@ -1,4 +1,4 @@
-"""Sending rules: allowance periods, the monthly hard stop, consent, opt-out and quiet hours.
+"""Sending rules: allowance periods, the monthly hard stop, credits beyond it, consent, opt-out and quiet hours.
 
 Usage is counted from the showroom's own outbound_messages (the source of truth): everything sent or in flight in
 the IST month counts; messages that ended in DEAD_LETTER don't. Sends are serialised per showroom, channel and month
@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from qq.control.credits import bought, lock_credits
 from qq.control.models import TenantMessageUsage
 from qq.errors import AppError, forbidden
 from qq.security import now
@@ -46,7 +47,16 @@ async def counts(db: AsyncSession, channel: str, key: str) -> dict:
         OutboundMessage.channel == channel, OutboundMessage.period_key == key)
         .group_by(OutboundMessage.status))).tuples().all())
     return {"reserved": sum(rows.get(s, 0) for s in IN_FLIGHT), "consumed": rows.get("COMPLETED", 0),
-            "failed": rows.get("DEAD_LETTER", 0)}
+            "failed": rows.get("DEAD_LETTER", 0), "credit": await credits_used(db, channel, key)}
+
+
+async def credits_used(db: AsyncSession, channel: str | None = None, key: str | None = None) -> int:
+    """Messages sent or on their way that a credit paid for: ever, or on one channel in one month."""
+    query = select(func.count()).where(OutboundMessage.uses_credit,
+                                       OutboundMessage.status.in_((*IN_FLIGHT, "COMPLETED")))
+    if channel:
+        query = query.where(OutboundMessage.channel == channel, OutboundMessage.period_key == key)
+    return (await db.execute(query)).scalar_one()
 
 
 async def lock_usage(control: AsyncSession, tenant_id: uuid.UUID, channel: str, key: str) -> TenantMessageUsage:
@@ -60,13 +70,33 @@ async def lock_usage(control: AsyncSession, tenant_id: uuid.UUID, channel: str, 
 def store_counts(row: TenantMessageUsage, limit: int, c: dict) -> None:
     row.messages_limit, row.messages_reserved = limit, c["reserved"]
     row.messages_consumed, row.messages_failed = c["consumed"], c["failed"]
+    row.messages_on_credit = c["credit"]
 
 
-def ensure_room(channel: str, limit: int, c: dict) -> None:
-    used = c["reserved"] + c["consumed"]
-    if used >= limit:
-        raise forbidden(f"This month's {channel.lower()} allowance ({limit}) has been used. It resets on the 1st.",
-                        f"{channel}_MONTHLY_QUOTA_EXHAUSTED", {"limit": limit, "used": used})
+def allowance_used(c: dict) -> int:
+    return c["reserved"] + c["consumed"] - c["credit"]
+
+
+async def needs_credit(control: AsyncSession, db: AsyncSession, tenant_id: uuid.UUID, channel: str, limit: int,
+                       c: dict) -> bool:
+    """Whether the next message takes a credit (True) or the allowance (False). Refused if both are used up. Call with
+    the month's usage row locked; the credits then stay locked until the control session ends."""
+    used = allowance_used(c)
+    if used < limit:
+        return False
+    await lock_credits(control, tenant_id)
+    if await bought(control, tenant_id) > await credits_used(db):
+        return True
+    name = "WhatsApp" if channel == "WHATSAPP" else "email"
+    raise forbidden(f"This month's {name} allowance ({limit}) has been used and there are no message credits left. "
+                    "The Owner or Head of Sales can buy more. The allowance resets on the 1st.",
+                    f"{channel}_MONTHLY_QUOTA_EXHAUSTED", {"limit": limit, "used": used})
+
+
+async def refresh_credits(control: AsyncSession, db: AsyncSession, tenant_id: uuid.UUID) -> None:
+    """Copies the number of credits used to the control plane. After any lock_usage in the same session."""
+    row = await lock_credits(control, tenant_id)
+    row.credits_used, row.updated_at = await credits_used(db), now()
 
 
 def check_recipient(channel: str, customer) -> str:

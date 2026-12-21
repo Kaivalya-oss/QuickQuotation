@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +17,7 @@ from qq.admin.auth import AdminContext, current_admin
 from qq.control.audit import audit
 from qq.control.db import control_session
 from qq.control.entitlements import CATALOGUE, Kind, never_paid, resolve, validate_grants
-from qq.control.models import (Plan, PlanEntitlement, PlatformAuditLog, Subscription, SubscriptionEvent, Tenant,
+from qq.control.models import (Plan, PlanEntitlement, PlanSwitch, PlatformAuditLog, Subscription, SubscriptionEvent, Tenant,
                                TenantDatabase, TenantMembership, UserAccount)
 from qq.control.team import invite, member_dict, refresh_activation, slugify, staff_usage
 from qq.errors import AppError, conflict, not_found, ok
@@ -387,6 +387,7 @@ async def change_plan(session: AsyncSession, tenant: Tenant, plan: Plan, ctx: Ad
         sub = Subscription(tenant_id=tenant.id, plan_code=plan.code, status="PENDING")
         session.add(sub)
     sub.plan_code = plan.code
+    await session.execute(delete(PlanSwitch).where(PlanSwitch.tenant_id == tenant.id))  # the Owner's waiting change
     _sub_event(session, tenant.id, "PLAN_CHANGED", old, plan.code, ctx)
     audit(session, actor_type="ADMIN", actor_id=ctx.admin_id, action="SUBSCRIPTION_PLAN_SET", tenant_id=tenant.id,
           target_type="subscription", target_id=tenant.id, summary=f"{old} -> {plan.code}", ip=ctx.ip)

@@ -6,6 +6,7 @@ import { ApiError } from "./api/client";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { RequireRole } from "./components/guards";
 import { Layout } from "./components/Layout";
+import { Credits } from "./pages/Credits";
 import { Customers } from "./pages/Customers";
 import { StopReminders } from "./pages/StopReminders";
 import { Dashboard } from "./pages/Dashboard";
@@ -76,6 +77,7 @@ function App() {
         <Route path="reports" element={<Reports />} />
         <Route path="insights" element={<Insights />} />
         <Route path="plans" element={<RequireRole roles={["OWNER"]}><Plans /></RequireRole>} />
+        <Route path="credits" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Credits /></RequireRole>} />
         <Route path="team" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Team /></RequireRole>} />
         <Route path="settings" element={<RequireRole roles={["OWNER", "HEAD_OF_SALES"]}><Settings /></RequireRole>} />
         <Route path="notifications" element={<Notifications />} />

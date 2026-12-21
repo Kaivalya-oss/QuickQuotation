@@ -17,8 +17,8 @@ from sqlalchemy import delete, or_, select
 
 from qq.control.audit import audit
 from qq.control.db import control_sessionmaker
-from qq.control.models import (LegalIdentityChangeRequest, PlanChangeRequest, Tenant, TenantDatabase, TenantMembership,
-                               TenantMessageUsage, UserAccount, UserSession)
+from qq.control.models import (LegalIdentityChangeRequest, PlanChangeRequest, PlanSwitch, Tenant, TenantCreditUsage,
+                               TenantDatabase, TenantMembership, TenantMessageUsage, UserAccount, UserSession)
 from qq.control.team import lock_tenant
 from qq.provisioning import worker
 from qq.secrets_store import owner_secret_store, secret_store
@@ -96,7 +96,8 @@ async def _drop_database(row: TenantDatabase) -> None:
 async def _forget_people(session, tenant_id: uuid.UUID) -> None:
     users = [u for u in (await session.execute(select(TenantMembership.user_id).where(
         TenantMembership.tenant_id == tenant_id))).scalars() if u is not None]
-    for model in (TenantMembership, UserSession, LegalIdentityChangeRequest, PlanChangeRequest, TenantMessageUsage):
+    for model in (TenantMembership, UserSession, LegalIdentityChangeRequest, PlanChangeRequest, TenantMessageUsage,
+                  TenantCreditUsage, PlanSwitch):
         await session.execute(delete(model).where(model.tenant_id == tenant_id))
     elsewhere = select(TenantMembership.id).where(TenantMembership.user_id == UserAccount.id).exists()
     await session.execute(delete(UserAccount).where(UserAccount.id.in_(users), ~elsewhere)

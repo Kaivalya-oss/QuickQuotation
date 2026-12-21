@@ -11,7 +11,7 @@ from sqlalchemy import or_, select
 from qq.types import Text
 from qq.errors import not_found, ok
 from qq.security import now
-from qq.messaging.policy import refresh_cache
+from qq.messaging.policy import refresh_cache, refresh_credits
 from qq.showroom.context import ALL_ROLES, OWNER
 from qq.showroom.customer_deletion import erase, erase_files, what_goes
 from qq.showroom.deps import Ctx, Paging, business, like
@@ -155,6 +155,8 @@ async def delete_customer(customer_id: uuid.UUID, ctx: Ctx = Depends(business(OW
     touched = await erase(ctx, customer_id)
     for channel, month in touched:
         await refresh_cache(ctx.control, ctx.db, ctx.caller.tenant_id, channel, month)
+    if touched:
+        await refresh_credits(ctx.control, ctx.db, ctx.caller.tenant_id)
     await ctx.control.commit()
     try:
         await erase_files(ctx.db, ctx.caller.tenant_id, customer_id)

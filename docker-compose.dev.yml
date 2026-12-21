@@ -60,6 +60,7 @@ services:
       EMAIL_BACKEND: console
       APP_BASE_URL: http://localhost:5180   # links in invitation emails open the local showroom app
       CONTROL_DB_USER: qq_api
+      PAYMENTS_BACKEND: test   # pretend payments; production refuses this
       CONTROL_DB_PASSWORD: ${QQ_DEV_API_PASSWORD:?run python infra/dev_env.py}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
       SHOWROOM_JWT_SIGNING_KEY: ${SHOWROOM_JWT_SIGNING_KEY:?}
@@ -106,6 +107,7 @@ services:
       EMAIL_BACKEND: console
       APP_BASE_URL: http://localhost:5180
       CONTROL_DB_USER: qq_jobs
+      PAYMENTS_BACKEND: test
       CONTROL_DB_PASSWORD: ${QQ_DEV_JOBS_PASSWORD:?run python infra/dev_env.py}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:?}
     volumes: *devvolumes

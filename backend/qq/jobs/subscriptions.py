@@ -19,6 +19,7 @@ from qq.control.billing import advance, as_of, ist_date, read_only_from
 from qq.control.billing_notices import deliver_queued, notify_owners
 from qq.control.db import control_sessionmaker
 from qq.control.models import Subscription, SubscriptionNotice, Tenant
+from qq.control.orders import apply_switch
 
 log = logging.getLogger("qq.jobs.subscriptions")
 TRIAL_WARNING = timedelta(days=3)
@@ -51,6 +52,7 @@ async def run_once(at: datetime | None = None) -> PassResult:
                     continue
                 result.checked += 1
                 tenant = await session.get(Tenant, tenant_id)
+                await apply_switch(session, sub, at)
                 for status in advance(session, sub, at):
                     result.transitions.append((tenant_id, status))
                     result.notices += await notify_owners(session, tenant, NOTICE_FOR[status], sub.current_period_end,

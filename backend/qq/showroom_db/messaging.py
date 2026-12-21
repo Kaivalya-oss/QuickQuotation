@@ -33,6 +33,7 @@ class OutboundMessage(ShowroomBase):
         Index("idx_outbound_queue", "status", "next_retry_at", postgresql_where=text(
             "status IN ('PENDING','RETRYABLE')")),
         Index("idx_outbound_usage", "channel", "period_key", "status"),
+        Index("idx_outbound_credit", "status", postgresql_where=text("uses_credit")),
         Index("idx_outbound_quotation", "quotation_id", "created_at"),
     )
     id: Mapped[uuid.UUID] = pk()
@@ -49,6 +50,8 @@ class OutboundMessage(ShowroomBase):
     recipient: Mapped[str] = mapped_column(String(255), nullable=False)  # email address or E.164 phone
     recipient_name: Mapped[str] = mapped_column(String(150), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Paid for with a credit, because the month's allowance was used up (control/credits.py).
+    uses_credit: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
     template: Mapped[str] = mapped_column(String(100), nullable=False)
     parameters: Mapped[dict] = mapped_column(JSONB, nullable=False)
     period_key: Mapped[str] = mapped_column(String(7), nullable=False)  # IST month the send counts against

@@ -145,7 +145,7 @@ function Branding() {
 interface Usage { included: boolean; period: string; limit: number; consumed: number; reserved: number; remaining: number; resets_at: string }
 
 function Messaging() {
-  const u = useQuery({ queryKey: ["messaging-usage"], queryFn: () => api<Record<"email" | "whatsapp", Usage>>("/api/v1/showroom/messaging/usage") });
+  const u = useQuery({ queryKey: ["messaging-usage"], queryFn: () => api<Record<"email" | "whatsapp", Usage> & { credits_left: number }>("/api/v1/showroom/messaging/usage") });
   if (!u.data) return <ErrorText error={u.error} />;
   return (
     <section className="card">
@@ -158,7 +158,8 @@ function Messaging() {
             <td className="num">{u.data[c].remaining} of {u.data[c].limit}</td><td>{day(u.data[c].resets_at)}</td></tr>
         ))}</tbody>
       </table>
-      <p className="muted small">The allowance is a hard limit; unused messages don't carry over.</p>
+      <p className="muted small">Unused messages don't carry over. Once an allowance runs out, each message uses one credit.</p>
+      <p><strong>{u.data.credits_left.toLocaleString("en-IN")}</strong> extra credits left. <Link to="/credits">See or buy credits</Link></p>
     </section>
   );
 }
@@ -259,14 +260,14 @@ function Subscription() {
         </dl>
         {b?.trial_ends_at && !b.read_only && <p className="muted">The free trial includes the Advanced plan's features, with Basic's staff and message limits. After it, the showroom is read-only until the first payment.</p>}
         {b?.read_only && <p className="warn-text">The showroom is read-only. You can still view and export everything; paying restores full access straight away.</p>}
-        <p className="muted small">Payments are recorded by QuickQuotation. <Link to="/plans">Compare or change plans</Link>.</p>
+        <p><Link to="/plans">Pay, renew or change plan</Link></p>
       </section>
       <section className="card">
         <h2>Payments</h2>
         {s.data.payments.length ? (
           <table><thead><tr><th>Paid</th><th className="num">Amount</th><th>Months</th><th>Method</th><th>Reference</th><th>Covers until</th></tr></thead>
             <tbody>{s.data.payments.map((p) => (
-              <tr key={p.id}><td>{day(p.paid_at)}</td><td className="num">{rupees(p.amount)}</td><td>{p.months}</td>
+              <tr key={p.id}><td>{day(p.paid_at)}</td><td className="num">{rupees(p.amount)}</td><td>{p.months || "Move up"}</td>
                 <td>{titleCase(p.method)}</td><td>{p.reference}</td><td>{day(p.period_end)}</td></tr>))}</tbody></table>
         ) : <Empty>No payments recorded yet.</Empty>}
       </section>

@@ -8,6 +8,7 @@ import "../styles.css";
 import { AdminAuthProvider, useAdminAuth } from "./auth";
 import { AdminLayout } from "./Layout";
 import { Activity } from "./pages/Activity";
+import { Credits } from "./pages/Credits";
 import { LegalRequests } from "./pages/LegalRequests";
 import { AdminLogin } from "./pages/Login";
 import { Overview } from "./pages/Overview";
@@ -51,6 +52,7 @@ function App() {
         <Route path="showrooms/:id" element={<ShowroomDetail />} />
         <Route path="subscriptions" element={<Subscriptions />} />
         <Route path="plan-requests" element={<PlanRequests />} />
+        <Route path="credits" element={<Credits />} />
         <Route path="plans" element={<Plans />} />
         <Route path="legal-requests" element={<LegalRequests />} />
         <Route path="activity" element={<Activity />} />

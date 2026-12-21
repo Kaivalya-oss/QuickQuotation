@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     # New passwords are checked against known breaches (qq/passwords.py). "off" is refused in production.
     breached_password_check: Literal["hibp", "off"] = Field("hibp", alias="BREACHED_PASSWORD_CHECK")
 
+    # Online payments (qq/payments.py). Given to the showroom API and the jobs service only.
+    payments_backend: Literal["off", "razorpay", "test"] = Field("off", alias="PAYMENTS_BACKEND")
+    razorpay_key_id: str = Field("", alias="RAZORPAY_KEY_ID")
+    razorpay_key_secret: SecretStr | None = Field(None, alias="RAZORPAY_KEY_SECRET")
+
     cors_origins: str = Field("", alias="CORS_ALLOWED_ORIGINS")
 
     @property

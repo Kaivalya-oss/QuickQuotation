@@ -129,7 +129,7 @@ async def queue(control: AsyncSession, db: AsyncSession, tenant_id: uuid.UUID, l
     usage = await policy.lock_usage(control, tenant_id, "EMAIL", month)
     used = await policy.counts(db, "EMAIL", month)
     queued = 0
-    for c in due[:max(0, int(limit * (1 - RESERVED)) - used["reserved"] - used["consumed"])]:
+    for c in due[:max(0, int(limit * (1 - RESERVED)) - policy.allowance_used(used))]:
         message_id = (await db.execute(insert(OutboundMessage).values(
             kind=c.kind, channel="EMAIL", quotation_id=c.quotation.id if c.quotation else None,
             quotation_version=c.quotation.version if c.quotation else None,

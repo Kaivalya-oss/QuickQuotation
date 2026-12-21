@@ -39,6 +39,15 @@ def texts(kind: str, tenant: Tenant, due: datetime | None, extra: dict) -> tuple
                           f"The plan you asked for is now set for {name}. Open Plans to see what it includes."),
         "PLAN_REJECTED": (f"{name}: your plan request was declined",
                           f"Your plan stays as it is. Open Plans in {name} to see the reason."),
+        "PLAN_UPGRADED": (f"{name}: your new plan is active",
+                          f"Thank you. {name} has moved up to the plan you paid for. The date it is paid until "
+                          "hasn't changed."),
+        "CREDITS_ADDED": (f"{name}: message credits added",
+                          f"Thank you. The message credits you paid for have been added to {name}. They are used once "
+                          "the month's own allowance runs out, and they don't expire."),
+        "CREDITS_GIVEN": (f"{name}: message credits added",
+                          f"Message credits have been added to {name}. They are used once the month's own allowance "
+                          "runs out, and they don't expire."),
         "DUE_IN_7_DAYS": (f"{name}: subscription due on {_day(due)}",
                           f"Your QuickQuotation subscription for {name} is due on {_day(due)}."),
         "DUE_TOMORROW": (f"{name}: subscription due tomorrow",
@@ -55,6 +64,12 @@ def texts(kind: str, tenant: Tenant, due: datetime | None, extra: dict) -> tuple
         "REACTIVATED": (f"{name}: subscription active",
                         f"Thank you. {name}'s subscription is active until {_day(due)}."),
     }[kind]
+
+
+def _link(kind: str) -> str:
+    if kind.startswith("CREDITS_"):
+        return "/credits"
+    return "/plans" if kind.startswith(("PLAN_", "TRIAL_")) else "/settings/subscription"
 
 
 async def _owners(control: AsyncSession, tenant_id: uuid.UUID) -> list[tuple[uuid.UUID, str]]:
@@ -122,7 +137,7 @@ async def _deliver(control: AsyncSession, tenant: Tenant, kind: str, period_end:
             async with await session_for(tenant.id) as db:
                 for membership_id, _ in owners:
                     await push(db, recipient=membership_id, type_=f"BILLING_{kind}", title=title, body=body,
-                               link="/plans" if kind.startswith(("PLAN_", "TRIAL_")) else "/settings/subscription",
+                               link=_link(kind),
                                dedupe_key=f"billing:{kind}:{period_end.isoformat()}")
                 await db.commit()
         except DatabaseUnavailable:
