@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     db_host: str = Field("127.0.0.1", alias="DB_HOST")
     db_port: int = Field(55432, alias="DB_PORT")
     db_sslmode: str = Field("disable", alias="DB_SSLMODE")
+    # Databases kept by customers on their own servers (qq/showroom_db/place.py). Their certificates are checked
+    # against the public authorities and this file, which holds Amazon RDS's (added by the Dockerfile).
+    customer_db_tls: Literal["verify-full", "disable"] = Field("verify-full", alias="CUSTOMER_DB_TLS")
+    customer_db_ca_file: Path = Field(Path("/etc/ssl/qq/amazon-rds.pem"), alias="CUSTOMER_DB_CA_FILE")
     control_db_name: str = Field("qq_control", alias="CONTROL_DB_NAME")
     control_db_user: str = Field("qq_control", alias="CONTROL_DB_USER")
     control_db_password: SecretStr = Field(

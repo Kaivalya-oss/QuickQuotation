@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq import mail
 from qq.control.models import SubscriptionNotice, Tenant, TenantDatabase, TenantMembership, UserAccount
+from qq.errors import DatabaseUnavailable
 from qq.security import now
 
 log = logging.getLogger("qq.billing")
@@ -117,11 +118,14 @@ async def _deliver(control: AsyncSession, tenant: Tenant, kind: str, period_end:
         from qq.showroom.notifications import push
         from qq.showroom.tenant_db import session_for
 
-        async with await session_for(tenant.id) as db:
-            for membership_id, _ in owners:
-                await push(db, recipient=membership_id, type_=f"BILLING_{kind}", title=title, body=body,
-                           link="/plans" if kind.startswith(("PLAN_", "TRIAL_")) else "/settings/subscription",
-                           dedupe_key=f"billing:{kind}:{period_end.isoformat()}")
-            await db.commit()
+        try:
+            async with await session_for(tenant.id) as db:
+                for membership_id, _ in owners:
+                    await push(db, recipient=membership_id, type_=f"BILLING_{kind}", title=title, body=body,
+                               link="/plans" if kind.startswith(("PLAN_", "TRIAL_")) else "/settings/subscription",
+                               dedupe_key=f"billing:{kind}:{period_end.isoformat()}")
+                await db.commit()
+        except DatabaseUnavailable:
+            log.warning("The in-app notice for showroom %s was skipped; the email still goes", tenant.id)
     for _, email in owners:
         await mail.send(mail.Mail(to=email, subject=title, text=f"{body}\n\nQuickQuotation"))

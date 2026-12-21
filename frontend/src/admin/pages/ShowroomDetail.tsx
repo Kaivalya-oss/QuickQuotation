@@ -63,7 +63,8 @@ export function ShowroomDetail() {
             <div className={`card notice ${emailSent ? "success" : "warn-text"}`} role="status">
               {emailSent ? `Showroom created. An invitation was emailed to ${created}.`
                 : `Showroom created, but the email to ${created} couldn't be sent. Use "Resend invitation" in a few minutes.`}
-              {" "}Its database is being set up meanwhile.
+              {" "}{q.data?.provisioning?.held_by === "CUSTOMER" ? "It opens once the customer's database is connected."
+                : "Its database is being set up meanwhile."}
             </div>
           )}
           <div className="tabs" role="tablist">
@@ -139,7 +140,10 @@ function OverviewTab({ s }: { s: Overview }) {
             {s.suspended_reason && <><dt>Suspended because</dt><dd>{s.suspended_reason}</dd></>}
             <dt>Database</dt>
             <dd>
-              {db ? titleCase(db.state) : "—"}
+              {db ? (db.state === "AWAITING_DETAILS" ? "Waiting for details" : titleCase(db.state)) : "—"}
+              {db?.held_by === "CUSTOMER" && <div className="muted small">Kept by the customer{db.host && <> at {db.host}</>}.
+                Backups are theirs too.</div>}
+              {db?.state === "AWAITING_DETAILS" && <div className="small">On our server, run <code>sudo qq connect-database</code>.</div>}
               {db?.state === "FAILED" && (
                 <span className="muted small"> at {titleCase(db.failed_at_state ?? "")} ({db.last_error_code ?? "error"},
                   {" "}{db.attempts} attempt{db.attempts === 1 ? "" : "s"})</span>
@@ -148,7 +152,8 @@ function OverviewTab({ s }: { s: Overview }) {
           </dl>
           <div className="actions">
             {db?.state === "FAILED" && (
-              <button onClick={() => retry.mutate()} disabled={retry.isPending}>Retry database setup</button>
+              <button onClick={() => retry.mutate()} disabled={retry.isPending}>
+                {db.held_by === "CUSTOMER" ? "Try the database again" : "Retry database setup"}</button>
             )}
             {s.status === "SUSPENDED" ? (
               <button className="primary" onClick={() => reactivate.mutate()} disabled={reactivate.isPending}>

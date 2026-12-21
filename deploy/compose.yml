@@ -114,7 +114,7 @@ services:
       SECRETS_OWNER_KEY: ${SECRETS_OWNER_KEY:?}
     command: ["python", "-m", "qq.provisioning.worker"]
     volumes: ["showroom_secrets:/data/secrets", "files:/data/storage"]
-    networks: [data]
+    networks: [out, data]  # out: databases that customers keep on their own servers
     mem_limit: 256m
 
   # Console work as the control database's owner: migrations, first plans, creating the admin. Never left running.

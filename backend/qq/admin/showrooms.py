@@ -2,6 +2,7 @@
 data or any database credential."""
 import math
 import uuid
+from typing import Literal
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query
@@ -34,6 +35,8 @@ class ShowroomIn(BaseModel):
     slug: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$")
     owner_email: EmailStr
     plan_code: str | None = Field(None, max_length=40)
+    # CUSTOMER: on their own server. It waits until the details are entered with "sudo qq connect-database".
+    database_held_by: Literal["PLATFORM", "CUSTOMER"] = "PLATFORM"
 
 
 class ReasonIn(BaseModel):
@@ -110,7 +113,7 @@ async def _summary(session: AsyncSession, t: Tenant) -> dict:
             "activated_at": t.activated_at, "trial_ends_at": t.trial_ends_at if never_paid(sub) else None,
             "suspended_reason": t.suspended_reason, "closed_at": t.closed_at, "closed_reason": t.closed_reason,
             "delete_after": t.delete_after, "deleted_at": t.deleted_at,
-            "provisioning": None if db is None else {"state": db.state, "attempts": db.provisioning_attempts,
+            "provisioning": None if db is None else {"state": db.state, "held_by": db.held_by, "host": db.host, "attempts": db.provisioning_attempts,
                                                      "last_error_code": db.last_error_code,
                                                      "failed_at_state": db.failed_at_state},
             "subscription": None if sub is None else {"plan_code": sub.plan_code, "status": sub.status}}
@@ -188,7 +191,9 @@ async def create_showroom(body: ShowroomIn, ctx: AdminContext = Depends(current_
         await session.flush()
     except IntegrityError:
         raise conflict("That slug is already in use.", "DUPLICATE")
-    session.add(TenantDatabase(tenant_id=tenant.id, cluster_ref=get_settings().cluster_ref, state="REQUESTED",
+    session.add(TenantDatabase(tenant_id=tenant.id, cluster_ref=get_settings().cluster_ref,
+                               held_by=body.database_held_by,
+                               state="AWAITING_DETAILS" if body.database_held_by == "CUSTOMER" else "REQUESTED",
                                runtime_secret_ref=secret_store().new_ref(),
                                owner_secret_ref=owner_secret_store().new_ref(),
                                **names_for(tenant.id)))

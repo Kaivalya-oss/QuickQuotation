@@ -778,12 +778,12 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `GET` | `/api/v1/admin/dashboard` | Platform Admin | Platform counts: showrooms by status, failed database setups, subscriptions by status and plan. |
 | `GET` | `/api/v1/admin/activity` | Platform Admin | The platform audit log, newest first. |
 | `GET` | `/api/v1/admin/showrooms` | Platform Admin | Lists showrooms (status, search, paging). |
-| `POST` | `/api/v1/admin/showrooms` | Platform Admin | Creates a showroom, starts its database setup and invites the Owner. |
+| `POST` | `/api/v1/admin/showrooms` | Platform Admin | Creates a showroom, starts its database setup and invites the Owner. With `database_held_by: "CUSTOMER"` the database is the customer's own, and setup waits (`AWAITING_DETAILS`) until `sudo qq connect-database` is run on the server. |
 | `GET` | `/api/v1/admin/showrooms/{tenant_id}/overview` | Platform Admin | A showroom's details, Owners, staff usage and entitlements. |
 | `POST` | `/api/v1/admin/showrooms/{tenant_id}/owner-invitation` | Platform Admin | Sends a new Owner invitation (to a new address, or again to a pending one). |
 | `POST` | `/api/v1/admin/showrooms/{tenant_id}/suspend` | Platform Admin | Locks a showroom at once, with a reason. |
 | `POST` | `/api/v1/admin/showrooms/{tenant_id}/reactivate` | Platform Admin | Lifts a suspension. |
-| `POST` | `/api/v1/admin/showrooms/{tenant_id}/database/retry` | Platform Admin | Retries a failed database setup. |
+| `POST` | `/api/v1/admin/showrooms/{tenant_id}/database/retry` | Platform Admin | Retries a failed database setup, or a customer-held database that couldn't be used. Every showroom endpoint answers 503 `SHOWROOM_DATABASE_UNAVAILABLE` while a customer-held database can't be reached. |
 | `POST` | `/api/v1/admin/showrooms/{tenant_id}/close` | Platform Admin | Closes a showroom that has left; its data is deleted after the waiting time. |
 | `POST` | `/api/v1/admin/showrooms/{tenant_id}/reopen` | Platform Admin | Reopens a closed showroom before its data is deleted. |
 

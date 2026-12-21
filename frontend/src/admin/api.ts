@@ -11,6 +11,9 @@ export const { api, storeTokens, clearTokens, hasRefreshToken, resumeSession, se
 
 export interface Provisioning {
   state: string;
+  /** CUSTOMER: the showroom keeps the database on its own server. */
+  held_by: "PLATFORM" | "CUSTOMER";
+  host: string | null;
   attempts: number;
   last_error_code: string | null;
   failed_at_state: string | null;

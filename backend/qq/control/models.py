@@ -183,10 +183,21 @@ class TenantDatabase(ControlBase):
     __tablename__ = "tenant_databases"
     __table_args__ = (CheckConstraint(
         "state IN ('REQUESTED','SECRETS_STORED','ROLES_CREATED','DATABASE_CREATED','PRIVILEGES_SET',"
-        "'MIGRATED','READY','FAILED','DELETING','DELETED')", name="ck_tenant_databases_state"),)
+        "'MIGRATED','READY','FAILED','DELETING','DELETED','AWAITING_DETAILS')", name="ck_tenant_databases_state"),
+        CheckConstraint(
+            "(held_by = 'PLATFORM' AND host IS NULL AND port IS NULL AND state <> 'AWAITING_DETAILS') OR "
+            "(held_by = 'CUSTOMER' AND ((host IS NOT NULL AND port BETWEEN 1 AND 65535) "
+            "OR state IN ('AWAITING_DETAILS','DELETING','DELETED')))", name="ck_tenant_databases_held_by"),
+        # Two customers may use the same database name, each on their own server.
+        Index("uq_tenant_databases_place", text("COALESCE(host, '')"), text("COALESCE(port, 0)"), "database_name",
+              unique=True))
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
     cluster_ref: Mapped[str] = mapped_column(String(60), nullable=False)
-    database_name: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
+    # PLATFORM: on our server. CUSTOMER: on their own server, at host and port (qq/showroom_db/place.py).
+    held_by: Mapped[str] = mapped_column(String(20), nullable=False, server_default="PLATFORM")
+    host: Mapped[str | None] = mapped_column(String(255))
+    port: Mapped[int | None] = mapped_column(Integer)
+    database_name: Mapped[str] = mapped_column(String(63), nullable=False)
     owner_role_name: Mapped[str] = mapped_column(String(63), nullable=False)
     runtime_role_name: Mapped[str] = mapped_column(String(63), nullable=False)
     runtime_secret_ref: Mapped[str] = mapped_column(String(255), nullable=False)

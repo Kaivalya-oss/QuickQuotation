@@ -375,7 +375,7 @@ async def pdf(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES)))
         from qq.showroom.quotation_service import identifying
 
         data = render_quotation(await commercial_state(ctx, quote), await identifying(ctx, quote.customer_id),
-                                await presentation_for(ctx))
+                                await presentation_for(ctx), ctx.caller.tenant_id)
         filename = f"{quote.quotation_number}-draft.pdf"
         await ctx.db.rollback()
         return _pdf_response(data, filename)
@@ -387,7 +387,7 @@ async def pdf(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES)))
     else:
         doc = await stored_document(ctx, quote, "MANUAL_PRINT")
         await ctx.db.commit()
-    return _pdf_response(read_document(doc), f"{quote.quotation_number}-v{doc.quotation_version}.pdf")
+    return _pdf_response(read_document(doc, ctx.caller.tenant_id), f"{quote.quotation_number}-v{doc.quotation_version}.pdf")
 
 
 @router.get("/{quotation_id}/documents")
@@ -408,4 +408,4 @@ async def document_pdf(quotation_id: uuid.UUID, document_id: uuid.UUID, ctx: Ctx
         raise not_found("Document")
     await require_customer(ctx, quote)
     await require_intact(ctx.db, quote)
-    return _pdf_response(read_document(doc), f"{quote.quotation_number}-v{doc.quotation_version}.pdf")
+    return _pdf_response(read_document(doc, ctx.caller.tenant_id), f"{quote.quotation_number}-v{doc.quotation_version}.pdf")

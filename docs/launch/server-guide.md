@@ -99,12 +99,17 @@ Then open `https://admin.example.in`, sign in, set up two-step verification and 
 | Go back to an earlier backup | `sudo qq backups`, then `sudo qq restore ID` |
 | Get back in after forgetting the admin password | `sudo qq reset-admin-password` |
 | Get back in after losing your phone and recovery codes | `sudo qq reset-admin-mfa` |
+| Connect a showroom that keeps its own database (or after they change a password or address) | `sudo qq connect-database` |
 | Install a new version | step 4 without `prepare` (first run `rm -rf ~/quickquotation`), then `sudo qq deploy` |
 
 Backups run every 6 hours and are kept for 30 days. Once a week the latest one is read back as a test. If a backup or
 that test fails, you get an email. Security updates install themselves, and the server restarts at 3 am if one needs it.
 
 **After going back to a backup:** a customer who was deleted after that backup is there again. Delete them again.
+
+**Showrooms that keep their own database:** our backups don't include their records, only their sign-ins and PDF files.
+If their database stops, only that showroom stops. If an update can't reach it, that showroom is paused and updated once
+it answers again. After an update, check the admin app for "The customer's database can't be used".
 
 ## If the server is lost
 

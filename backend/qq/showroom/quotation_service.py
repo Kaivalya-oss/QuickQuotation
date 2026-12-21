@@ -340,7 +340,7 @@ async def stored_document(ctx: Ctx, quote: Quotation, source: str) -> QuotationD
 
     snap = await snapshot(ctx, quote, "DOCUMENT", await presentation_for(ctx))
     pdf = render_quotation(snap.commercial_snapshot, snap.identifying_snapshot or {},
-                           snap.commercial_snapshot.get("presentation") or {})
+                           snap.commercial_snapshot.get("presentation") or {}, ctx.caller.tenant_id)
     key = quotation_pdf_key(ctx.caller.tenant_id, quote.id)
     object_store().put(key, pdf)  # stored before the row commits; an unreferenced file is harmless
     doc = QuotationDocument(quotation_id=quote.id, snapshot_id=snap.id, quotation_version=quote.version,
@@ -354,8 +354,8 @@ async def stored_document(ctx: Ctx, quote: Quotation, source: str) -> QuotationD
     return doc
 
 
-def read_document(doc: QuotationDocument) -> bytes:
-    data = object_store().get(doc.pdf_object_key)
+def read_document(doc: QuotationDocument, tenant_id: uuid.UUID) -> bytes:
+    data = object_store().get(doc.pdf_object_key, tenant_id)
     if hashlib.sha256(data).hexdigest() != doc.content_hash:
         raise AppError("DOCUMENT_HASH_MISMATCH", "This document failed its integrity check and can't be served.", 500)
     return data

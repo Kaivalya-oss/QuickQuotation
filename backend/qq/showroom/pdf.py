@@ -6,6 +6,7 @@ accent band) and MINIMAL (dark text, light rules).
 """
 import hashlib
 import logging
+import uuid
 from datetime import date
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -37,14 +38,14 @@ def _p(text: str, style) -> Paragraph:
     return Paragraph(escape(text or "").replace("\n", "<br/>"), style)
 
 
-def _logo(presentation: dict) -> Image | None:
+def _logo(presentation: dict, tenant_id: uuid.UUID) -> Image | None:
     logo = presentation.get("logo")
     if not logo:
         return None
     from qq.storage import object_store
 
     try:
-        data = object_store().get(logo["key"])
+        data = object_store().get(logo["key"], tenant_id)
     except OSError:
         log.warning("Logo file missing; rendering without it")
         return None
@@ -68,7 +69,7 @@ def _identity_lines(identity: dict | None) -> list[str]:
     return lines
 
 
-def render_quotation(state: dict, customer: dict, presentation: dict) -> bytes:
+def render_quotation(state: dict, customer: dict, presentation: dict, tenant_id: uuid.UUID) -> bytes:
     branding = presentation.get("branding") or {}
     preset = branding.get("preset", "STANDARD")
     accent = colors.HexColor(branding.get("accent_color") or "#1f4e79")
@@ -91,7 +92,7 @@ def render_quotation(state: dict, customer: dict, presentation: dict) -> bytes:
     contact = " | ".join(x for x in (branding.get("contact_phone"), branding.get("contact_email")) if x)
     if contact:
         details.append(_p(contact, band_small))
-    logo = _logo(presentation)
+    logo = _logo(presentation, tenant_id)
     cells = [[logo, details]] if logo else [[details]]
     header = Table(cells, colWidths=[64 * mm, WIDTH - 64 * mm] if logo else [WIDTH])
     header_style = [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 6)]

@@ -16,7 +16,10 @@ export function usePlans() {
 export function setupNote(s: ShowroomSummary): string | null {
   if (s.deleted_at) return "Data deleted";
   if (s.status === "CLOSED" && s.delete_after) return `Data will be deleted on ${day(s.delete_after)}`;
-  if (s.provisioning?.state === "FAILED") return "Database setup failed";
+  if (s.provisioning?.state === "AWAITING_DETAILS") return "Waiting for the customer's database details";
+  if (s.provisioning?.state === "FAILED") {
+    return s.provisioning.held_by === "CUSTOMER" ? "The customer's database can't be used" : "Database setup failed";
+  }
   if (s.status === "PROVISIONING") return "Setting up the database";
   if (s.status === "AWAITING_OWNER") return "Waiting for the Owner to accept";
   return null;
@@ -105,15 +108,17 @@ function NewShowroom({ open, onClose }: { open: boolean; onClose: () => void }) 
   const [slug, setSlug] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
   const [planCode, setPlanCode] = useState("");
+  const [heldBy, setHeldBy] = useState("PLATFORM");
 
   const create = useMutation({
     mutationFn: () => api<ShowroomSummary & { email_sent: boolean }>(`${A}/showrooms`, {
-      body: { name: name.trim(), owner_email: ownerEmail.trim(), slug: slug.trim() || null, plan_code: planCode || null },
+      body: { name: name.trim(), owner_email: ownerEmail.trim(), slug: slug.trim() || null, plan_code: planCode || null,
+        database_held_by: heldBy },
     }),
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: ["showrooms"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
-      setName(""); setSlug(""); setOwnerEmail(""); setPlanCode("");
+      setName(""); setSlug(""); setOwnerEmail(""); setPlanCode(""); setHeldBy("PLATFORM");
       onClose();
       navigate(`/showrooms/${s.id}`, { state: { created: ownerEmail.trim(), emailSent: s.email_sent } });
     },
@@ -140,6 +145,15 @@ function NewShowroom({ open, onClose }: { open: boolean; onClose: () => void }) 
               <option key={p.code} value={p.code}>{p.name} ({p.code})</option>
             ))}
           </select>
+        </label>
+        <label>
+          Where its records are kept
+          <select value={heldBy} onChange={(e) => setHeldBy(e.target.value)}>
+            <option value="PLATFORM">On our server (usual)</option>
+            <option value="CUSTOMER">On the customer's own server</option>
+          </select>
+          {heldBy === "CUSTOMER" && <span className="muted small">It opens once you connect their database: run
+            {" "}<code>sudo qq connect-database</code> on our server. This choice can't be changed later.</span>}
         </label>
         <label>
           Web address name (optional)

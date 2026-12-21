@@ -29,6 +29,7 @@ from sqlalchemy import or_, select
 
 from qq.control.db import control_sessionmaker
 from qq.control.models import Tenant, TenantDatabase
+from qq.errors import DatabaseUnavailable
 from qq.messaging.policy import refresh_cache
 from qq.messaging.reminders import compose, not_in_quiet_hours, still_wanted, stop_url
 from qq.messaging.providers import Message, NotConfigured, Permanent, Sent, Transient, Unknown, provider_for
@@ -139,7 +140,7 @@ async def _build(db, m: OutboundMessage, tenant_id: uuid.UUID, tenant_name: str)
     doc = await db.get(QuotationDocument, m.document_id) if m.document_id else None
     if doc is None:
         raise ValueError("DOCUMENT_MISSING")
-    pdf = read_document(doc)  # raises if the stored PDF fails its integrity check
+    pdf = read_document(doc, tenant_id)  # raises if the stored PDF fails its integrity check
     p = m.parameters
     text = (f"Dear {p['customer_name']},\n\nPlease find attached quotation {p['quotation_number']} for "
             f"{p['vehicle_name']}" + (" and the vehicle you compared it with" if p.get("comparison") else "") +
@@ -249,6 +250,8 @@ async def run_once() -> PassResult:
         result.showrooms += 1
         try:
             await _refresh(tenant_id, await process_showroom(tenant_id, name, result))
+        except DatabaseUnavailable:  # the customer's own database is out of reach: its messages wait there
+            result.failed_showrooms += 1
         except Exception:
             result.failed_showrooms += 1
             log.exception("Messaging pass failed for showroom %s", tenant_id)

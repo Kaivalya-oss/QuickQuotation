@@ -33,6 +33,7 @@ from sqlalchemy import select
 from qq.control.db import control_sessionmaker
 from qq.control.entitlements import resolve
 from qq.control.models import Tenant, TenantDatabase, TenantMembership
+from qq.errors import DatabaseUnavailable
 from qq.jobs.escalation import FEATURE as ESCALATION
 from qq.jobs.escalation import escalate
 from qq.messaging import reminders
@@ -216,6 +217,8 @@ async def run_once(cfg: ReminderSettings | None = None) -> PassResult:
             if room.reminder_emails:
                 async with control_sessionmaker()() as control, await session_for(room.tenant_id) as db:
                     result.customer_emails += await reminders.queue(control, db, room.tenant_id, room.reminder_emails)
+        except DatabaseUnavailable:  # the customer's own database is out of reach; next time
+            result.failed += 1
         except Exception:  # one showroom's failure never stops the others
             result.failed += 1
             log.exception("Reminder pass failed for showroom %s", room.tenant_id)

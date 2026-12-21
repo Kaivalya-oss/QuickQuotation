@@ -15,6 +15,7 @@ from datetime import timedelta
 from sqlalchemy import delete, or_, select
 
 from qq.control.db import control_sessionmaker
+from qq.errors import DatabaseUnavailable
 from qq.control.models import AdminSession, LoginThrottle, PasswordReset, TenantDatabase, UserSession
 from qq.security import now
 from qq.showroom.customer_deletion import finish_files
@@ -42,6 +43,8 @@ async def run_once() -> int:
         try:
             async with await session_for(tenant_id) as db:
                 deleted += await finish_files(db, tenant_id)
+        except DatabaseUnavailable:
+            pass  # the customer's own database is out of reach; next time
         except Exception:
             log.exception("Clean-up failed for showroom %s", tenant_id)
     return deleted

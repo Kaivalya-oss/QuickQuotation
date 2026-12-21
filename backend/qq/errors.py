@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger("qq")
@@ -37,6 +38,16 @@ def not_found(what: str = "Record") -> AppError:
 
 def conflict(message: str, code: str = "CONFLICT", details: Any = None) -> AppError:
     return AppError(code, message, 409, details)
+
+
+class DatabaseUnavailable(AppError):
+    """A customer keeps this showroom's database, and it can't be reached. Other showrooms are not affected."""
+
+    def __init__(self):
+        super().__init__("SHOWROOM_DATABASE_UNAVAILABLE",
+                         "Your showroom's own database isn't answering, so nothing can be opened or saved right now. "
+                         "Please try again in a minute. If it goes on, tell whoever looks after the database.", 503,
+                         headers={"Retry-After": "30"})
 
 
 def ok(data: Any = None) -> dict:
@@ -67,6 +78,14 @@ def install_error_handlers(app: FastAPI) -> None:
         code = _HTTP_CODES.get(exc.status_code, "BAD_REQUEST" if exc.status_code < 500 else "INTERNAL_ERROR")
         message = exc.detail if isinstance(exc.detail, str) and exc.status_code < 500 else "Request failed."
         return JSONResponse(_error_body(code, message), exc.status_code)
+
+    @app.exception_handler(DBAPIError)
+    async def _database(request: Request, exc: DBAPIError):
+        if not exc.connection_invalidated:
+            return await _unexpected(request, exc)
+        log.warning("Lost the database connection on %s %s", request.method, request.url.path)
+        return JSONResponse(_error_body("DATABASE_UNAVAILABLE", "The connection to the database was lost. Check "
+                                        "whether your last change was saved, then try again."), 503)
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception):

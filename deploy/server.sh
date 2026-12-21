@@ -7,6 +7,7 @@
 #   create-admin     creates your Platform Admin sign-in
 #   reset-admin-password  if you forget the admin password
 #   reset-admin-mfa  if you lose your phone and the recovery codes
+#   connect-database  connects a showroom that keeps its database on its own server
 #   status           is everything running, and when was the last backup?
 #   logs [service]   recent messages
 #   backup           back up now
@@ -238,6 +239,7 @@ case "$cmd" in
     dc run --rm console python -m scripts.platform_admin create --email "$email" ;;
   reset-admin-password) need_config; dc run --rm console python -m scripts.platform_admin reset-password ;;
   reset-admin-mfa) need_config; dc run --rm console python -m scripts.platform_admin reset-mfa ;;
+  connect-database) need_config; dc run --rm provisioning python -m qq.provisioning.customer_db ;;
   logs) need_config; dc logs --tail 100 "$@" ;;
   backup) need_config; backup_tool now manual ;;
   backups) need_config; backup_tool list ;;

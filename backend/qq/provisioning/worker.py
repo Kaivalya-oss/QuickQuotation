@@ -4,7 +4,13 @@
 
 Each showroom gets two roles: <db>_owner (owns the schema; used only here, for migrations) and <db>_app (the
 runtime role the API uses: data access, no DDL, CONNECT on its own database only). Passwords are generated
-once and stored in the secrets store; a retry reuses them, never rotates them. Run as its own process:
+once and stored in the secrets store; a retry reuses them, never rotates them.
+
+A database the customer keeps starts as AWAITING_DETAILS. They make the database and both roles themselves; once the
+details are entered (provisioning/customer_db.py) it joins at DATABASE_CREATED, so the steps that need our own
+server's administrator never run for it. If theirs can't be reached, it is tried again every few minutes.
+
+Run as its own process:
 
     python -m qq.provisioning.worker            # loop
     python -m qq.provisioning.worker --once     # one pass (tests, cron)
@@ -17,6 +23,7 @@ import secrets
 import uuid
 import zlib
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import asyncpg
 from sqlalchemy import func, select
@@ -26,11 +33,14 @@ from qq.control.db import control_engine, control_sessionmaker
 from qq.control.models import Tenant, TenantDatabase
 from qq.control.team import lock_tenant, refresh_activation
 from qq.secrets_store import owner_secret_store, secret_store
+from qq.security import now
 from qq.settings import get_settings, required
+from qq.showroom_db import place
 
 log = logging.getLogger("qq.provisioning")
 
 STEPS = ("REQUESTED", "SECRETS_STORED", "ROLES_CREATED", "DATABASE_CREATED", "PRIVILEGES_SET", "MIGRATED", "READY")
+TRY_AGAIN = timedelta(minutes=5)
 _NAME = re.compile(r"^[a-z][a-z0-9_]{2,62}$")
 
 
@@ -43,6 +53,11 @@ class ProvisioningError(Exception):
 def names_for(tenant_id: uuid.UUID) -> dict:
     db = f"{get_settings().showroom_db_prefix}{tenant_id.hex[:16]}"
     return {"database_name": db, "owner_role_name": f"{db}_owner", "runtime_role_name": f"{db}_app"}
+
+
+def label_for(tenant_id: uuid.UUID) -> str:
+    """Written on the database itself, so it can always be told whose it is."""
+    return f"QuickQuotation showroom {tenant_id}"
 
 
 def _ident(name: str) -> str:
@@ -75,7 +90,14 @@ async def _store_secrets(row: TenantDatabase) -> None:
             store.put(ref, secrets.token_urlsafe(32))
 
 
+def ours(row: TenantDatabase) -> None:
+    """Call before anything done as our own server's administrator."""
+    if place.customer_held(row):
+        raise ProvisioningError("CUSTOMER_HELD")
+
+
 async def _create_roles(row: TenantDatabase) -> None:
+    ours(row)
     conn = await _connect(_admin_dsn())
     try:
         for role, store, ref in ((row.owner_role_name, owner_secret_store(), row.owner_secret_ref),
@@ -93,6 +115,7 @@ async def _create_roles(row: TenantDatabase) -> None:
 
 
 async def _create_database(row: TenantDatabase, tenant: Tenant) -> None:
+    ours(row)
     conn = await _connect(_admin_dsn())
     try:
         db = _ident(row.database_name)
@@ -103,8 +126,7 @@ async def _create_database(row: TenantDatabase, tenant: Tenant) -> None:
         await conn.execute(f"REVOKE ALL ON DATABASE {db} FROM PUBLIC")
         await conn.execute(f"GRANT CONNECT, TEMPORARY ON DATABASE {db} TO {_ident(row.owner_role_name)}")
         await conn.execute(f"GRANT CONNECT ON DATABASE {db} TO {_ident(row.runtime_role_name)}")
-        label = f"QuickQuotation showroom {tenant.id}".replace("'", "")
-        await conn.execute(f"COMMENT ON DATABASE {db} IS '{label}'")
+        await conn.execute(f"COMMENT ON DATABASE {db} IS '{label_for(tenant.id)}'")
         await conn.execute("RESET ROLE")
         # Check it took: PUBLIC must have no CONNECT.
         if await conn.fetchval("SELECT has_database_privilege('public', $1, 'CONNECT')", row.database_name):
@@ -114,9 +136,14 @@ async def _create_database(row: TenantDatabase, tenant: Tenant) -> None:
 
 
 async def _set_privileges(row: TenantDatabase) -> None:
-    conn = await _connect(_dsn(row.owner_role_name, owner_secret_store().get(row.owner_secret_ref), row.database_name))
+    conn = await _connect(place.dsn(row, row.owner_role_name, owner_secret_store().get(row.owner_secret_ref)))
     try:
         owner, app = _ident(row.owner_role_name), _ident(row.runtime_role_name)
+        if place.customer_held(row):  # on our own server this is done when the database is created
+            db = _ident(row.database_name)
+            await conn.execute(f"REVOKE ALL ON DATABASE {db} FROM PUBLIC")
+            await conn.execute(f"GRANT CONNECT ON DATABASE {db} TO {app}")
+            await conn.execute(f"COMMENT ON DATABASE {db} IS '{label_for(row.tenant_id)}'")
         for ext in ("citext", "pgcrypto"):
             await conn.execute(f"CREATE EXTENSION IF NOT EXISTS {ext}")
         await conn.execute(f"REVOKE ALL ON SCHEMA public FROM PUBLIC")
@@ -134,14 +161,13 @@ async def _set_privileges(row: TenantDatabase) -> None:
 async def _migrate(row: TenantDatabase) -> str:
     from qq.showroom_db.migrate import upgrade_showroom
 
-    return await upgrade_showroom(row.database_name, row.owner_role_name, owner_secret_store().get(row.owner_secret_ref),
-                                  row.runtime_role_name)
+    return await upgrade_showroom(row, owner_secret_store().get(row.owner_secret_ref))
 
 
 async def _verify(row: TenantDatabase) -> None:
     """The runtime role can sign in, read the schema, and can't create objects."""
     store = secret_store()
-    conn = await _connect(_dsn(row.runtime_role_name, store.get(row.runtime_secret_ref), row.database_name))
+    conn = await _connect(place.dsn(row, row.runtime_role_name, store.get(row.runtime_secret_ref)))
     try:
         can_create = await conn.fetchval("SELECT has_schema_privilege(current_user, 'public', 'CREATE')")
         can_read = await conn.fetchval("SELECT has_table_privilege(current_user, 'staff_profiles', 'SELECT')")
@@ -202,14 +228,19 @@ async def _run(session, tenant_id: uuid.UUID) -> str:
                 await actions[state]()
         except Exception as exc:
             code = exc.code if isinstance(exc, ProvisioningError) else f"STEP_{state}_FAILED"
+            if place.customer_held(row):
+                code = place.problem_code(exc) or code
+            again = row.last_error_code == code  # already in the activity log
             log.error("Provisioning %s failed at %s: %s", tenant_id, state, type(exc).__name__)
-            row.state, row.failed_at_state, row.last_error_code = "FAILED", state, code
-            audit(session, actor_type="SYSTEM", action="PROVISIONING_FAILED", tenant_id=tenant_id,
-                  target_type="tenant_database", target_id=tenant_id, details={"state": state, "error": code})
+            row.state, row.failed_at_state, row.last_error_code, row.updated_at = "FAILED", state, code, now()
+            if not again:
+                audit(session, actor_type="SYSTEM", action="PROVISIONING_FAILED", tenant_id=tenant_id,
+                      target_type="tenant_database", target_id=tenant_id, details={"state": state, "error": code})
             await session.commit()
             return "FAILED"
         row.state = STEPS[STEPS.index(state) + 1]
-        row.last_error_code = None
+        if row.state == "READY" or not place.customer_held(row):
+            row.last_error_code = None
         await session.commit()
     tenant = await lock_tenant(session, tenant_id)
     await refresh_activation(session, tenant)
@@ -229,7 +260,20 @@ async def retry(session, tenant_id: uuid.UUID) -> bool:
     return True
 
 
+async def _retry_unreachable() -> None:
+    """Customers' databases that couldn't be reached: nobody should have to press a button when they're back."""
+    async with control_sessionmaker()() as session:
+        waiting = (await session.execute(select(TenantDatabase.tenant_id).where(
+            TenantDatabase.held_by == "CUSTOMER", TenantDatabase.state == "FAILED",
+            TenantDatabase.last_error_code.in_(place.PROBLEMS),
+            TenantDatabase.updated_at < now() - TRY_AGAIN))).scalars().all()
+        for tenant_id in waiting:
+            await retry(session, tenant_id)
+        await session.commit()
+
+
 async def run_once() -> int:
+    await _retry_unreachable()
     async with control_sessionmaker()() as session:
         pending = (await session.execute(select(TenantDatabase.tenant_id).where(
             TenantDatabase.state.in_(STEPS[:-1]), TenantDatabase.tenant_id.in_(

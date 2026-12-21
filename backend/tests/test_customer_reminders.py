@@ -206,4 +206,4 @@ async def test_the_customers_stop_link(admin, showroom):
 
 async def test_existing_showrooms_can_be_upgraded(admin, showroom):
     await messaging_showroom(admin, showroom)
-    assert await upgrade_all() == (0, 0)                              # already at the latest version
+    assert await upgrade_all() == (0, 0, 0)                              # already at the latest version

@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from qq.control.db import control_sessionmaker
 from qq.control.entitlements import cheapest_plan_with
 from qq.control.models import Tenant
-from qq.errors import AppError, not_found, ok
+from qq.errors import AppError, DatabaseUnavailable, not_found, ok
 from qq.messaging.reminders import FEATURE, compose, expiring
 from qq.security import now
 from qq.showroom.context import MANAGERS
@@ -95,6 +95,8 @@ async def _find(tenant_id: uuid.UUID, token: uuid.UUID):
         tenant = await control.get(Tenant, tenant_id)
     try:
         db = await session_for(tenant_id)
+    except DatabaseUnavailable:
+        raise
     except AppError:
         raise not_found("Link")
     customer = (await db.execute(select(Customer).where(Customer.reminders_token == token,

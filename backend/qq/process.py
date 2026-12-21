@@ -49,6 +49,8 @@ def problems(process: str, s: Settings, mail=None) -> list[str]:
         out.append("Two secrets have the same value")
     if s.db_sslmode not in TLS_MODES:
         out.append(f"DB_SSLMODE must be one of {', '.join(TLS_MODES)}")
+    if s.customer_db_tls != "verify-full":
+        out.append("CUSTOMER_DB_TLS must be verify-full")
     if s.expose_invitation_token:
         out.append("EXPOSE_INVITATION_TOKEN_IN_RESPONSE must be off")
     if s.breached_password_check == "off":

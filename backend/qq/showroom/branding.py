@@ -205,7 +205,7 @@ async def get_logo(logo_id: uuid.UUID, ctx: Ctx = Depends(business(*MANAGERS))):
     f = await ctx.db.get(UploadedFile, logo_id)
     if f is None or f.kind != "LOGO":
         raise not_found("Logo")
-    data = object_store().get(f.object_key)
+    data = object_store().get(f.object_key, ctx.caller.tenant_id)
     if hashlib.sha256(data).hexdigest() != f.sha256:
         raise AppError("FILE_INTEGRITY_FAILED", "This file failed its integrity check.", 500)
     return Response(data, media_type="image/png", headers={"Content-Disposition": "inline; filename=logo.png"})
@@ -226,7 +226,7 @@ async def delete_logo(logo_id: uuid.UUID, ctx: Ctx = Depends(business(*MANAGERS,
     await ctx.db.delete(f)
     ctx.log("LOGO_DELETED", "uploaded_file", logo_id)
     await ctx.db.commit()
-    object_store().delete(key)
+    object_store().delete(key, ctx.caller.tenant_id)
     return ok(settings_dict_out(await _row(ctx)))
 
 
@@ -264,7 +264,8 @@ async def preview(body: PreviewIn, ctx: Ctx = Depends(business(*MANAGERS))):
                                    "final_price": "103200.00"}]
     state = {"quotation_number": "QQ-SAMPLE", "status": "ISSUED", "version": 1, "payment_mode": "CASH",
              "valid_until": None, "notes": "This is a preview with sample figures.", "options": options}
-    pdf = render_quotation(state, {"name": "Sample Customer", "phone": "+91 98765 43210"}, presentation)
+    pdf = render_quotation(state, {"name": "Sample Customer", "phone": "+91 98765 43210"}, presentation,
+                           ctx.caller.tenant_id)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": 'inline; filename="preview.pdf"',
                              "X-Preview-Not-Applied": ",".join(presentation["not_applied"])})

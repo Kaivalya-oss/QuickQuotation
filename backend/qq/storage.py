@@ -56,11 +56,19 @@ class LocalObjectStore:
         tmp.write_bytes(data)
         os.replace(tmp, path)
 
-    def get(self, key: str) -> bytes:
-        return self._path(key).read_bytes()
+    def _own(self, key: str, tenant_id: uuid.UUID) -> Path:
+        """Keys are read from the showroom's database. A customer who keeps their own database can change what is in
+        it, so a key is only followed inside that showroom's files."""
+        path = self._path(key)
+        if not key.startswith(showroom_prefix(tenant_id)):
+            raise PermissionError("That file belongs to another showroom")
+        return path
 
-    def delete(self, key: str) -> None:
-        self._path(key).unlink(missing_ok=True)
+    def get(self, key: str, tenant_id: uuid.UUID) -> bytes:
+        return self._own(key, tenant_id).read_bytes()
+
+    def delete(self, key: str, tenant_id: uuid.UUID) -> None:
+        self._own(key, tenant_id).unlink(missing_ok=True)
 
     def delete_prefix(self, prefix: str) -> None:
         if not _PREFIX.match(prefix):

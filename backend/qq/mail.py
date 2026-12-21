@@ -87,8 +87,17 @@ def _smtp_send(cfg: MailSettings, mail: Mail) -> None:
         smtp.send_message(msg)
 
 
-def showroom_closed_mail(to: str, showroom: str, deletes_on: date) -> Mail:
+def showroom_closed_mail(to: str, showroom: str, deletes_on: date, keeps_own_database: bool = False) -> Mail:
     on = f"{deletes_on:%d %B %Y}"
+    if keeps_own_database:
+        return Mail(to=to, subject=f"{showroom} is closed on QuickQuotation", text=(
+            f"{showroom} has been closed on QuickQuotation, so you and your staff can no longer sign in to it.\n\n"
+            "Your database is on your own server, so your records stay with you and we won't delete them. What we "
+            f"keep (your staff list, stored quotation PDFs and logo) will be permanently deleted on {on}.\n\n"
+            "After that date, change the two database passwords you gave us and remove our server from the "
+            "database's allowed addresses.\n\n"
+            "If this is a mistake, contact QuickQuotation before that date.\n\n"
+            "QuickQuotation"))
     return Mail(to=to, subject=f"{showroom} is closed on QuickQuotation", text=(
         f"{showroom} has been closed on QuickQuotation, so you and your staff can no longer sign in to it.\n\n"
         f"Its data (customers, leads, quotations and files) will be permanently deleted on {on}. After that it can't be "

@@ -53,11 +53,14 @@ async def close(tenant_id: uuid.UUID, body: CloseIn, ctx: AdminContext = Depends
         TenantMembership, TenantMembership.user_id == UserAccount.id).where(
         TenantMembership.tenant_id == tenant.id, TenantMembership.role == "OWNER",
         TenantMembership.status == "ACTIVE"))).scalars().all()
+    db = await session.get(TenantDatabase, tenant.id)
+    keeps_own = db is not None and db.held_by == "CUSTOMER"
     await session.commit()
     told = 0
     for email in owners:
         try:
-            await mail.send(mail.showroom_closed_mail(email, tenant.name, ist_date(tenant.delete_after)))
+            await mail.send(mail.showroom_closed_mail(email, tenant.name, ist_date(tenant.delete_after),
+                                                      keeps_own))
             told += 1
         except Exception:
             log.exception("Couldn't email an Owner that showroom %s was closed", tenant.id)

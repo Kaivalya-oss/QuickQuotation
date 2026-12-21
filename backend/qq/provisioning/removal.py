@@ -1,5 +1,7 @@
 """Deletes a closed showroom's data once its waiting time is over. Runs inside the provisioning worker.
 
+A database the customer keeps on their own server is never touched: only our passwords for it are deleted.
+
 Goes for good: its database (customers, leads, quotations, everything), its files, its database roles and passwords,
 its staff list and the accounts of people who belong to no other showroom. Stays: the showroom's name, legal details,
 payments and plan history, which are the platform's own business records, and the activity log (ids, no names).
@@ -21,6 +23,7 @@ from qq.control.team import lock_tenant
 from qq.provisioning import worker
 from qq.secrets_store import owner_secret_store, secret_store
 from qq.security import now
+from qq.showroom_db.place import customer_held
 from qq.storage import object_store, showroom_prefix
 
 log = logging.getLogger("qq.provisioning.removal")
@@ -52,7 +55,8 @@ async def remove(tenant_id: uuid.UUID) -> bool:
             row.state, row.last_error_code, row.updated_at = "DELETING", None, now()
             await session.commit()
             try:
-                await _drop_database(row)
+                if not customer_held(row):
+                    await _drop_database(row)
                 object_store().delete_prefix(showroom_prefix(tenant_id))
                 owner_secret_store().delete(row.owner_secret_ref)
                 secret_store().delete(row.runtime_secret_ref)
@@ -73,6 +77,7 @@ async def remove(tenant_id: uuid.UUID) -> bool:
 
 
 async def _drop_database(row: TenantDatabase) -> None:
+    worker.ours(row)
     conn = await worker._connect(worker._admin_dsn())
     try:
         db = worker._ident(row.database_name)
