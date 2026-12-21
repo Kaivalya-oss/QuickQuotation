@@ -11,12 +11,15 @@ from qq.showroom_db.models import ShowroomBase, created, pk, updated
 # Approved by the product owner (2026-11-30): the five statuses of API_CONTRACT §3.4. Transition rules live in
 # qq/showroom/leads.py (LEAD_TRANSITIONS).
 LEAD_STATUSES = ("NEW", "CONTACTED", "TEST_RIDE", "BOOKED", "LOST")
+# How soon the customer needs the vehicle: within a week, within a month, later. Empty: not known.
+URGENCIES = ("HOT", "WARM", "COLD")
 
 
 class Lead(ShowroomBase):
     __tablename__ = "leads"
     __table_args__ = (
         CheckConstraint(f"status IN {LEAD_STATUSES}", name="ck_leads_status"),
+        CheckConstraint(f"urgency IN {URGENCIES}", name="ck_leads_urgency"),
         Index("idx_leads_assignee_status", "assigned_to_membership_id", "status"),
         Index("idx_leads_customer", "customer_id"),
         Index("idx_leads_status_activity", "status", "last_activity_at"),
@@ -27,6 +30,7 @@ class Lead(ShowroomBase):
     assigned_to_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="NEW")
     source: Mapped[str | None] = mapped_column(String(60))
+    urgency: Mapped[str | None] = mapped_column(String(4))
     interested_variant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("variants.id"))
     notes: Mapped[str | None] = mapped_column(Text)
     lost_reason: Mapped[str | None] = mapped_column(Text)

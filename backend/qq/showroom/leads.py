@@ -5,6 +5,7 @@ Visibility: Owners and Heads of Sales see every lead; Salespersons see leads ass
 checking they're active members of the caller's own showroom (Ctx.staff_member).
 """
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel, Field
@@ -30,6 +31,7 @@ FINAL = ("BOOKED", "LOST")
 LEAD_TRANSITIONS = {**{s: set(PIPELINE[PIPELINE.index(s) + 1:]) | {"LOST"} for s in OPEN},
                     **{s: set() for s in FINAL}}
 
+Urgency = Literal["HOT", "WARM", "COLD"]
 STATUS_PATTERN = "^(" + "|".join(LEAD_STATUSES) + ")$"
 
 
@@ -37,12 +39,14 @@ class LeadIn(BaseModel):
     customer_id: uuid.UUID
     assigned_to: uuid.UUID | None = None
     source: str | None = Field(None, max_length=60)
+    urgency: Urgency | None = None
     interested_variant_id: uuid.UUID | None = None
     notes: str | None = Field(None, max_length=4000)
 
 
 class LeadEdit(BaseModel):
     source: str | None = Field(None, max_length=60)
+    urgency: Urgency | None = None
     interested_variant_id: uuid.UUID | None = None
     notes: str | None = Field(None, max_length=4000)
 
@@ -68,6 +72,7 @@ async def lead_dict(ctx: Ctx, lead: Lead, response: Response | None = None) -> d
     if response is not None:
         response.headers["ETag"] = f'"{lead.version}"'
     return {"id": str(lead.id), "status": lead.status, "version": lead.version, "source": lead.source,
+            "urgency": lead.urgency,
             "notes": lead.notes, "lost_reason": lead.lost_reason,
             "customer": {"id": str(customer.id), "name": customer.name, "phone": customer.phone},
             "assigned_to": str(lead.assigned_to_membership_id) if lead.assigned_to_membership_id else None,
@@ -99,13 +104,15 @@ async def _assignee_for(ctx: Ctx, requested: uuid.UUID | None) -> uuid.UUID | No
 
 
 @router.get("")
-async def list_leads(status: str | None = None, assigned_to: uuid.UUID | None = None, unassigned: bool = False,
+async def list_leads(status: str | None = None, urgency: Urgency | None = None, assigned_to: uuid.UUID | None = None, unassigned: bool = False,
                      customer_id: uuid.UUID | None = None, alert: uuid.UUID | None = None,
                      search: str | None = None, paging: Paging = Depends(),
                      ctx: Ctx = Depends(business(*ALL_ROLES))):
     query = leads_in_scope(ctx, select(Lead)).order_by(Lead.last_activity_at.desc())
     if status:
         query = query.where(Lead.status == status)
+    if urgency:
+        query = query.where(Lead.urgency == urgency)
     if assigned_to:
         query = query.where(Lead.assigned_to_membership_id == assigned_to)
     if unassigned:
@@ -130,12 +137,13 @@ async def create_lead(body: LeadIn, response: Response, ctx: Ctx = Depends(busin
     await _variant(ctx, body.interested_variant_id)
     assignee = await _assignee_for(ctx, body.assigned_to)
     lead = Lead(customer_id=body.customer_id, created_by_membership_id=ctx.mid, assigned_to_membership_id=assignee,
-                source=body.source, interested_variant_id=body.interested_variant_id, notes=body.notes)
+                source=body.source, urgency=body.urgency, interested_variant_id=body.interested_variant_id, notes=body.notes)
     ctx.db.add(lead)
     await ctx.touch_profile()
     await ctx.db.flush()
     activity(ctx, subject_type="LEAD", subject_id=lead.id, lead_id=lead.id, action="LEAD_CREATED",
-             details={"assigned_to": str(assignee) if assignee else None, "source": body.source})
+             details={"assigned_to": str(assignee) if assignee else None, "source": body.source,
+                      "urgency": body.urgency})
     await _after_assignment(ctx, lead, None)
     await ctx.db.commit()
     return ok(await lead_dict(ctx, lead, response))

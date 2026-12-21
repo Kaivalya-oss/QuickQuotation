@@ -15,6 +15,7 @@ from qq.errors import AppError, conflict, not_found, ok
 from qq.security import now
 from qq.showroom.context import ALL_ROLES, MANAGERS, OWNER
 from qq.showroom.deps import Ctx, Paging, business, like
+from qq.showroom.reports import ist_today
 from qq.showroom_db.catalogue import (Accessory, Brand, InventoryUnit, Offer, OfferVariant, Variant, VariantAccessory,
                                       VehicleModel)
 
@@ -68,6 +69,7 @@ class UnitIn(BaseModel):
     chassis_number: str = Field(min_length=3, max_length=100)
     engine_number: str | None = Field(None, max_length=100)
     colour: str | None = Field(None, max_length=50)
+    arrived_on: Day | None = None
 
 
 class ReserveIn(BaseModel):
@@ -95,7 +97,12 @@ def unit_dict(u: InventoryUnit) -> dict:
     return {"id": str(u.id), "variant_id": str(u.variant_id), "chassis_number": u.chassis_number,
             "engine_number": u.engine_number, "colour": u.colour, "status": u.status,
             "reserved_for_quotation_id": str(u.reserved_for_quotation_id) if u.reserved_for_quotation_id else None,
-            "reserved_at": u.reserved_at}
+            "reserved_at": u.reserved_at, "arrived_on": u.arrived_on, "sold_at": u.sold_at}
+
+
+def check_arrival(arrived_on: date | None) -> None:
+    if arrived_on is not None and arrived_on > ist_today():
+        raise AppError("VALIDATION_ERROR", "The arrival date can't be in the future.", 422)
 
 
 async def _flush_unique(ctx: Ctx, what: str) -> None:
@@ -389,6 +396,7 @@ async def unit(unit_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES))):
 @router.post("/inventory", status_code=201)
 async def add_unit(body: UnitIn, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
     await _variant(ctx, body.variant_id)
+    check_arrival(body.arrived_on)
     u = InventoryUnit(**body.model_dump())
     u.chassis_number = u.chassis_number.strip().upper()
     ctx.db.add(u)
@@ -403,7 +411,9 @@ async def edit_unit(unit_id: uuid.UUID, body: UnitIn, ctx: Ctx = Depends(busines
     u = await ctx.db.get(InventoryUnit, unit_id, with_for_update=True)
     if u is None:
         raise not_found("Unit")
-    await _variant(ctx, body.variant_id)
+    if body.variant_id != u.variant_id:  # a unit of a vehicle no longer on sale can still be corrected
+        await _variant(ctx, body.variant_id)
+    check_arrival(body.arrived_on)
     for key, value in body.model_dump().items():
         setattr(u, key, value)
     u.chassis_number = u.chassis_number.strip().upper()
@@ -442,5 +452,34 @@ async def release(unit_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES, wr
         raise not_found("Unit")
     u.status, u.reserved_at, u.reserved_by_membership_id, u.reserved_for_quotation_id = "AVAILABLE", None, None, None
     ctx.log("INVENTORY_RELEASED", "inventory_unit", unit_id)
+    await ctx.db.commit()
+    return ok(unit_dict(u))
+
+
+@router.post("/inventory/{unit_id}/sell")
+async def sell(unit_id: uuid.UUID, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Marks an available or reserved unit sold. Who it was reserved for stays on record."""
+    u = await ctx.db.get(InventoryUnit, unit_id, with_for_update=True)
+    if u is None:
+        raise not_found("Unit")
+    if u.status == "SOLD":
+        raise conflict("This unit is already sold.")
+    u.status, u.sold_at, u.sold_by_membership_id = "SOLD", now(), ctx.mid
+    ctx.log("INVENTORY_SOLD", "inventory_unit", unit_id, u.chassis_number)
+    await ctx.db.commit()
+    return ok(unit_dict(u))
+
+
+@router.post("/inventory/{unit_id}/unsell")
+async def unsell(unit_id: uuid.UUID, ctx: Ctx = Depends(business(*MANAGERS, write=True))):
+    """Undoes a unit marked sold by mistake: it is available again."""
+    u = await ctx.db.get(InventoryUnit, unit_id, with_for_update=True)
+    if u is None:
+        raise not_found("Unit")
+    if u.status != "SOLD":
+        raise conflict("This unit isn't sold.")
+    u.status, u.sold_at, u.sold_by_membership_id = "AVAILABLE", None, None
+    u.reserved_at, u.reserved_by_membership_id, u.reserved_for_quotation_id = None, None, None
+    ctx.log("INVENTORY_SALE_UNDONE", "inventory_unit", unit_id, u.chassis_number)
     await ctx.db.commit()
     return ok(unit_dict(u))

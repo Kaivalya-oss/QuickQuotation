@@ -5,8 +5,9 @@ import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { rupees } from "../components/format";
 import { Empty, ErrorText, PageHeader, Status } from "../components/ui";
+import { AgeingSection, DemandSection, DiscountSection, ForecastSection } from "./SalesInsights";
 
-interface Locked { included: false; unlocked_by: string | null }
+export interface Locked { included: false; unlocked_by: string | null }
 
 export interface QuietLeads {
   included: boolean;
@@ -31,7 +32,8 @@ interface Comparison {
   included: true;
   showroom: Outcomes;
   rows: (Outcomes & { membership_id: string; name: string; active: boolean; previous_conversion: number | null;
-    quotations_issued: number; quotations_accepted: number; acceptance: number | null })[];
+    quotations_issued: number; quotations_accepted: number; acceptance: number | null;
+    median_minutes: number | null; follow_ups_due: number; on_time_share: number | null })[];
 }
 
 interface ResponseRow { leads: number; contacted: number; median_minutes: number | null; within_day: number | null; waiting: number; lost_uncontacted: number }
@@ -49,8 +51,8 @@ interface FollowUpResults extends Results {
   rows: (Results & { membership_id: string | null; name: string | null })[];
 }
 
-const pct = (v: number | null) => (v === null ? "—" : `${v}%`);
-const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+export const pct = (v: number | null) => (v === null ? "—" : `${v}%`);
+export const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 const wait = (minutes: number | null) => {
   if (minutes === null) return "—";
   if (minutes < 60) return `${minutes} min`;
@@ -98,6 +100,9 @@ export function Insights() {
       <QuietSection />
       {manager && (
         <>
+          <ForecastSection />
+          <DemandSection />
+          <AgeingSection />
           <div className="toolbar">
             <label>Period
               <select value={period} onChange={(e) => setPeriod(Number(e.target.value))}>
@@ -107,8 +112,9 @@ export function Insights() {
               </select>
             </label>
           </div>
-          <FunnelSection period={period} />
           <ComparisonSection period={period} />
+          <FunnelSection period={period} />
+          {role === "OWNER" && <DiscountSection period={period} />}
           <ResponseSection period={period} />
           <FollowUpSection period={period} />
         </>
@@ -171,7 +177,7 @@ function QuietSection() {
 }
 
 const isoDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
-const range = (period: number) =>
+export const range = (period: number) =>
   `from=${isoDay(new Date(Date.now() - (period - 1) * 86_400_000))}&to=${isoDay(new Date())}`;
 
 function Change({ now, before }: { now: number | null; before: number | null }) {
@@ -227,18 +233,37 @@ function ComparisonSection({ period }: { period: number }) {
   const q = useQuery({ queryKey: ["team-comparison", period],
     queryFn: () => api<Comparison | Locked>(`/api/v1/insights/team-comparison?${range(period)}`) });
   const d = q.data;
+  // Bars run to the best result, so small differences stay visible.
+  const top = d?.included ? Math.max(1, d.showroom.conversion ?? 0, ...d.rows.map((r) => r.conversion ?? 0)) : 1;
+  const average = d?.included && d.showroom.conversion !== null ? (100 * d.showroom.conversion) / top : null;
   return (
     <section className="card">
-      <h2>Team comparison</h2>
+      <h2>Salesperson performance</h2>
       <ErrorText error={q.error} />
       {!d ? <p className="muted">{q.isLoading ? "Loading…" : ""}</p> : !d.included ? (
         <Upsell plan={d.unlocked_by}>
           <p className="muted">See which salesperson turns the most leads into bookings, who is improving, and who needs help.</p>
         </Upsell>
       ) : d.rows.length === 0 ? <Empty>No salespeople yet.</Empty> : (
-        <>
+        <div className="stack">
+          <p>Share of leads each person turned into bookings.{average !== null &&
+            <span className="muted"> The dashed line is the showroom average, {pct(d.showroom.conversion)}.</span>}</p>
+          <ol className="funnel">
+            {d.rows.map((r) => (
+              <li key={r.membership_id} title={`${r.name}: ${r.booked} of ${r.leads} leads booked`}>
+                <span>{r.name}</span>
+                <span className="funnel-track">
+                  {!!r.conversion && <span className="funnel-bar" style={{ width: `${(100 * r.conversion) / top}%` }} />}
+                  {average !== null && <span className="average-line" style={{ left: `${average}%` }} />}
+                </span>
+                <span className="num"><strong>{pct(r.conversion)}</strong></span>
+                <span className="small muted">{r.leads ? `${r.booked} of ${r.leads}` : "no leads"}</span>
+              </li>
+            ))}
+          </ol>
           <table>
             <thead><tr><th>Name</th><th className="num">Leads</th><th className="num">Booked</th><th className="num">Lost</th><th className="num">Conversion</th>
+              <th className="num">First contact</th><th className="num">Follow-ups on time</th>
               <th className="num">Quotations issued</th><th className="num">Accepted</th></tr></thead>
             <tbody>
               {d.rows.map((r) => (
@@ -246,17 +271,19 @@ function ComparisonSection({ period }: { period: number }) {
                   <td>{r.name}{!r.active && <span className="muted small"> (former)</span>}</td>
                   <td className="num">{r.leads}</td><td className="num">{r.booked}</td><td className="num">{r.lost}</td>
                   <td className="num"><strong>{pct(r.conversion)}</strong><Change now={r.conversion} before={r.previous_conversion} /></td>
+                  <td className="num">{wait(r.median_minutes)}</td>
+                  <td className="num">{pct(r.on_time_share)}{r.follow_ups_due > 0 && <span className="muted small"> · of {r.follow_ups_due}</span>}</td>
                   <td className="num">{r.quotations_issued}</td>
                   <td className="num">{r.quotations_accepted}{r.acceptance !== null && <span className="muted small"> · {pct(r.acceptance)}</span>}</td>
                 </tr>
               ))}
               <tr><td className="muted">Showroom</td><td className="num">{d.showroom.leads}</td><td className="num">{d.showroom.booked}</td>
-                <td className="num">{d.showroom.lost}</td><td className="num"><strong>{pct(d.showroom.conversion)}</strong></td><td /><td /></tr>
+                <td className="num">{d.showroom.lost}</td><td className="num"><strong>{pct(d.showroom.conversion)}</strong></td><td /><td /><td /><td /></tr>
             </tbody>
           </table>
           <p className="muted small">Leads count for whoever they're assigned to now. With only a few leads, a percentage says little.
-            ▲▼ compares with the period before.</p>
-        </>
+            ▲▼ compares with the period before. First contact is the typical wait of a new lead. Only Owners and Heads of Sales see this.</p>
+        </div>
       )}
     </section>
   );

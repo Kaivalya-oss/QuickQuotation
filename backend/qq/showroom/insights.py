@@ -222,7 +222,8 @@ async def funnel(from_: Day | None = Query(None, alias="from"), to: Day | None =
 async def team_comparison(from_: Day | None = Query(None, alias="from"), to: Day | None = None,
                           ctx: Ctx = Depends(business(*MANAGERS))):
     """Each person's results on the leads created in the period and now assigned to them, and on the quotations they
-    issued in it. Counts and rates only, no money."""
+    issued in it; how soon they made first contact and did their follow-ups, where the plan includes those. Counts
+    and rates only, no money."""
     d1, d2, start, end = period(from_, to, default_days=90)
     if not ctx.plan.allows("analytics.performance_comparison"):
         return ok(await _locked(ctx, "analytics.performance_comparison"))
@@ -232,6 +233,13 @@ async def team_comparison(from_: Day | None = Query(None, alias="from"), to: Day
     quotes = {mid: (n, won) for mid, n, won in (await ctx.db.execute(
         select(maker, func.count(), func.count().filter(Quotation.accepted_at.is_not(None)))
         .where(Quotation.issued_at >= start, Quotation.issued_at < end).group_by(maker))).tuples()}
+    contacts, follow_ups = defaultdict(list), defaultdict(list)
+    if ctx.plan.allows("analytics.response_time"):
+        for r in await _first_contacts(ctx, start, end):
+            contacts[r[0]].append(r)
+    if ctx.plan.allows("analytics.followup_effectiveness"):
+        for r in await _follow_ups(ctx, start, end, now()):
+            follow_ups[r[1]].append(r)
     people = await directory(ctx)
     ids = {r[0] for r in rows if r[0]} | set(quotes) | {m for m, p in people.items()
                                                         if p["active"] and p["role"] == "SALESPERSON"}
@@ -242,7 +250,10 @@ async def team_comparison(from_: Day | None = Query(None, alias="from"), to: Day
         out.append({"membership_id": str(mid), **person, **_outcomes([r for r in rows if r[0] == mid]),
                     "previous_conversion": _outcomes([r for r in earlier if r[0] == mid])["conversion"],
                     "quotations_issued": issued, "quotations_accepted": accepted,
-                    "acceptance": percent(accepted, issued)})
+                    "acceptance": percent(accepted, issued),
+                    "median_minutes": _response(contacts[mid])["median_minutes"],
+                    "follow_ups_due": len(follow_ups[mid]),
+                    "on_time_share": _results(follow_ups[mid])["on_time_share"]})
     out.sort(key=lambda r: (-(r["conversion"] or 0), -r["booked"], -r["leads"], r["name"] or ""))
     return ok({"included": True, "from": d1, "to": d2, "showroom": _outcomes(rows), "rows": out})
 

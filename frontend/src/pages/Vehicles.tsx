@@ -167,16 +167,17 @@ function Inventory() {
   const variants = useVariants();
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
-  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<InventoryUnit | "new" | null>(null);
+  const [selling, setSelling] = useState<InventoryUnit | null>(null);
   const [importing, setImporting] = useState(false);
   const list = useQuery({
     queryKey: ["inventory", status, page],
     queryFn: () => api<Page<InventoryUnit>>(`/api/v1/inventory?page=${page}&page_size=20${status ? `&status=${status}` : ""}`),
   });
   const act = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: "reserve" | "release" }) =>
+    mutationFn: ({ id, action }: { id: string; action: "reserve" | "release" | "sell" | "unsell" }) =>
       api(`/api/v1/inventory/${id}/${action}`, { body: {} }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory"] }),
+    onSuccess: () => { setSelling(null); qc.invalidateQueries({ queryKey: ["inventory"] }); qc.invalidateQueries({ queryKey: ["insights"] }); },
   });
   const name = (id: string) => { const v = variants.data?.items.find((x) => x.id === id); return v ? vehicleName(v) : "—"; };
   return (
@@ -187,20 +188,24 @@ function Inventory() {
           <option value="RESERVED">Reserved</option><option value="SOLD">Sold</option>
         </select>
         {manager && <button onClick={() => setImporting(true)}>Import from file</button>}
-        {manager && <button className="primary" onClick={() => setAdding(true)}>Add unit</button>}
+        {manager && <button className="primary" onClick={() => setEditing("new")}>Add unit</button>}
       </div>
       {list.data?.items.length ? (
         <table>
-          <thead><tr><th>Chassis</th><th>Vehicle</th><th>Colour</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>Chassis</th><th>Vehicle</th><th>Colour</th><th>Arrived</th><th>Status</th><th /></tr></thead>
           <tbody>
             {list.data.items.map((u) => (
               <tr key={u.id}>
                 <td>{u.chassis_number}</td><td>{name(u.variant_id)}</td><td>{u.colour ?? "—"}</td>
-                <td><Status value={u.status} /></td>
-                <td>
+                <td>{u.arrived_on ? day(u.arrived_on) : <span className="muted">Not recorded</span>}</td>
+                <td><Status value={u.status} />{u.sold_at && <span className="muted small"> {day(u.sold_at)}</span>}</td>
+                <td><div className="actions">
                   {u.status === "AVAILABLE" && <button className="link" onClick={() => act.mutate({ id: u.id, action: "reserve" })}>Reserve</button>}
                   {u.status === "RESERVED" && <button className="link" onClick={() => act.mutate({ id: u.id, action: "release" })}>Release</button>}
-                </td>
+                  {manager && u.status !== "SOLD" && <button className="link" onClick={() => setSelling(u)}>Mark sold</button>}
+                  {manager && u.status === "SOLD" && <button className="link" onClick={() => act.mutate({ id: u.id, action: "unsell" })}>Undo sale</button>}
+                  {manager && <button className="link" onClick={() => setEditing(u)}>Edit</button>}
+                </div></td>
               </tr>
             ))}
           </tbody>
@@ -208,7 +213,15 @@ function Inventory() {
       ) : <Empty>{list.isLoading ? "Loading…" : "No units."}</Empty>}
       <ErrorText error={act.error} />
       {list.data && <Pager page={page} pages={list.data.pages} onPage={setPage} />}
-      {adding && <UnitForm variants={variants.data?.items ?? []} onClose={() => setAdding(false)} />}
+      {editing && <UnitForm unit={editing === "new" ? null : editing} variants={variants.data?.items ?? []} onClose={() => setEditing(null)} />}
+      {selling && (
+        <Modal open title="Mark this unit sold?" onClose={() => setSelling(null)} busy={act.isPending} submitLabel="Mark sold"
+          onSubmit={() => act.mutate({ id: selling.id, action: "sell" })}>
+          <p>{name(selling.variant_id)}, chassis <strong>{selling.chassis_number}</strong>, leaves your stock.
+            {selling.status === "RESERVED" && " It is reserved at the moment."} You can undo this later.</p>
+          <ErrorText error={act.error} />
+        </Modal>
+      )}
       {importing && <StockImport onClose={() => setImporting(false)} />}
     </section>
   );
@@ -246,7 +259,7 @@ function StockImport({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <p>Use a CSV or Excel file with the columns <strong>Vehicle</strong>, <strong>Chassis number</strong>,
-            Engine number and Colour. Separate <strong>Model</strong> and <strong>Variant</strong> columns work too.</p>
+            Engine number, Colour and Arrived on (like 25-12-2026). Separate <strong>Model</strong> and <strong>Variant</strong> columns work too.</p>
           <p className="small">Template:{" "}
             <button type="button" className="link" onClick={() => template.mutate("xlsx")}>Excel</button>{" · "}
             <button type="button" className="link" onClick={() => template.mutate("csv")}>CSV</button>
@@ -275,19 +288,23 @@ function StockImport({ onClose }: { onClose: () => void }) {
   );
 }
 
-function UnitForm({ variants, onClose }: { variants: Variant[]; onClose: () => void }) {
+function UnitForm({ unit, variants, onClose }: { unit: InventoryUnit | null; variants: Variant[]; onClose: () => void }) {
   const qc = useQueryClient();
-  const [d, setD] = useState({ variant_id: "", chassis_number: "", engine_number: "", colour: "" });
+  const [d, setD] = useState({ variant_id: unit?.variant_id ?? "", chassis_number: unit?.chassis_number ?? "",
+    engine_number: unit?.engine_number ?? "", colour: unit?.colour ?? "", arrived_on: unit?.arrived_on ?? "" });
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
   const save = useMutation({
-    mutationFn: () => api("/api/v1/inventory", { body: { ...d, engine_number: d.engine_number || null, colour: d.colour || null } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["inventory"] }); onClose(); },
+    mutationFn: () => api(unit ? `/api/v1/inventory/${unit.id}` : "/api/v1/inventory", { method: unit ? "PUT" : "POST",
+      body: { ...d, engine_number: d.engine_number || null, colour: d.colour || null, arrived_on: d.arrived_on || null } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["inventory"] }); qc.invalidateQueries({ queryKey: ["insights"] }); onClose(); },
   });
   const set = (k: keyof typeof d) => (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value });
   return (
-    <Modal open title="Add unit" onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
+    <Modal open title={unit ? "Edit unit" : "Add unit"} onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
       <label>Vehicle
         <select value={d.variant_id} onChange={set("variant_id")} required>
           <option value="">Choose…</option>
+          {unit && !variants.some((v) => v.id === unit.variant_id) && <option value={unit.variant_id}>Current vehicle</option>}
           {variants.map((v) => <option key={v.id} value={v.id}>{vehicleName(v)}</option>)}
         </select>
       </label>
@@ -295,7 +312,10 @@ function UnitForm({ variants, onClose }: { variants: Variant[]; onClose: () => v
         <label>Chassis number<input value={d.chassis_number} onChange={set("chassis_number")} required /></label>
         <label>Engine number<input value={d.engine_number} onChange={set("engine_number")} /></label>
       </div>
-      <label>Colour<input value={d.colour} onChange={set("colour")} /></label>
+      <div className="grid-2">
+        <label>Colour<input value={d.colour} onChange={set("colour")} /></label>
+        <label>Arrived on<input type="date" max={today} value={d.arrived_on} onChange={set("arrived_on")} /></label>
+      </div>
       <ErrorText error={save.error} />
     </Modal>
   );

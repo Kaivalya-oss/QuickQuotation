@@ -84,9 +84,9 @@ async def test_template_lists_this_showrooms_vehicles(admin, showroom):
     r = await showroom.get(f"{U}/template", headers=H(s.owner))
     assert r.status_code == 200
     wb = load_workbook(io.BytesIO(r.content))
-    assert [c.value for c in wb["Stock"][1]] == ["Vehicle", "Chassis number", "Engine number", "Colour"]
+    assert [c.value for c in wb["Stock"][1]] == ["Vehicle", "Chassis number", "Engine number", "Colour", "Arrived on"]
     names = [row[0].value for row in wb["Vehicle names"].iter_rows(min_row=2)]
     assert names == ["Velo Sprint 125 Deluxe", "Velo Sprint 125 Standard"]
     csv_r = await showroom.get(f"{U}/template?format=csv", headers=H(s.owner))
-    assert csv_r.content.decode("utf-8-sig").strip() == "Vehicle,Chassis number,Engine number,Colour"
+    assert csv_r.content.decode("utf-8-sig").strip() == "Vehicle,Chassis number,Engine number,Colour,Arrived on"
     assert (await showroom.get(f"{U}/template", headers=H(s.sp1["tok"]))).status_code == 403

@@ -658,10 +658,12 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `GET` | `/api/v1/inventory` | All | Lists stock units (vehicle and status filters, paging). |
 | `GET` | `/api/v1/inventory/summary/{variant_id}` | All | Available, reserved and sold counts for one vehicle; unknown vehicle is 404. |
 | `GET` | `/api/v1/inventory/{unit_id}` | All | One stock unit. |
-| `POST` | `/api/v1/inventory` | Owner, Head of Sales | Adds a stock unit (chassis number, engine number, colour). |
-| `PUT` | `/api/v1/inventory/{unit_id}` | Owner, Head of Sales | Edits a stock unit's chassis number, engine number or colour. |
+| `POST` | `/api/v1/inventory` | Owner, Head of Sales | Adds a stock unit (chassis number, engine number, colour, arrival date). |
+| `PUT` | `/api/v1/inventory/{unit_id}` | Owner, Head of Sales | Edits a stock unit's vehicle, chassis number, engine number, colour or arrival date. |
 | `POST` | `/api/v1/inventory/{unit_id}/reserve` | All | Atomic: only one of several concurrent requests can reserve an available unit. |
 | `POST` | `/api/v1/inventory/{unit_id}/release` | All | Releases a reservation. |
+| `POST` | `/api/v1/inventory/{unit_id}/sell` | Owner, Head of Sales | Marks an available or reserved unit sold. |
+| `POST` | `/api/v1/inventory/{unit_id}/unsell` | Owner, Head of Sales | Undoes a unit marked sold by mistake; it is available again. |
 | `POST` | `/api/v1/inventory/import/check` | Owner, Head of Sales | Reads the file and reports every row. |
 | `POST` | `/api/v1/inventory/import` | Owner, Head of Sales | Checks the file again, then adds the rows that pass. |
 | `GET` | `/api/v1/inventory/import/template` | Owner, Head of Sales | An empty sheet with the right headings. |
@@ -673,7 +675,7 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `POST` | `/api/v1/quotations/{quotation_id}/send-email` | All | Queues the quotation PDF by email (Idempotency-Key header required; optional `email` to override the customer's address). |
 | `POST` | `/api/v1/quotations/{quotation_id}/send-whatsapp` | All | Queues the quotation by WhatsApp (Idempotency-Key header required; no body). Sandbox only until the Meta account is connected. |
 | `GET` | `/api/v1/quotations/{quotation_id}/messages` | All | Messages sent for the quotation, each with its status history. |
-| `POST` | `/api/v1/quotations` | All | Creates a draft quotation; prices are worked out on the server. |
+| `POST` | `/api/v1/quotations` | All | Creates a draft quotation; prices are worked out on the server. An `urgency` given here updates the customer's lead. |
 | `GET` | `/api/v1/quotations` | All | Lists quotations (status, customer, search, paging). Salespersons see their own. |
 | `GET` | `/api/v1/quotations/{quotation_id}` | All | One quotation with its options and latest pricing; ETag carries the version. |
 | `PUT` | `/api/v1/quotations/{quotation_id}` | All | Edits a quotation in place (If-Match required). |
@@ -689,8 +691,8 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 
 | Method | Path | Roles | What it does |
 |---|---|---|---|
-| `GET` | `/api/v1/leads` | All | Lists leads (status, assignee, unassigned, customer, search, paging). Salespersons see only leads assigned to them. |
-| `POST` | `/api/v1/leads` | All | Creates a lead for a customer. |
+| `GET` | `/api/v1/leads` | All | Lists leads (status, urgency, assignee, unassigned, customer, search, paging). Salespersons see only leads assigned to them. |
+| `POST` | `/api/v1/leads` | All | Creates a lead for a customer. `urgency` says how soon they need the vehicle: `HOT` (within a week), `WARM` (within a month) or `COLD` (later). |
 | `GET` | `/api/v1/leads/{lead_id}` | All | One lead with its customer and linked quotations. |
 | `PUT` | `/api/v1/leads/{lead_id}` | All | Edits a lead's source, interested vehicle and notes (If-Match required). |
 | `PUT` | `/api/v1/leads/{lead_id}/assign` | Owner, Head of Sales | Managers assign, reassign or unassign. |
@@ -749,6 +751,10 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `GET` | `/api/v1/insights/team-comparison` | Owner, Head of Sales | Each person's results on the leads created in the period and now assigned to them, and on the quotations they issued in it. |
 | `GET` | `/api/v1/insights/response-time` | Owner, Head of Sales | How soon the leads created in the period were first contacted, what became of them, and by whom. |
 | `GET` | `/api/v1/insights/follow-up-results` | Owner, Head of Sales | Whether the follow-ups due in the period were done, and on their day, and whether leads moved forward after. |
+| `GET` | `/api/v1/insights/booking-forecast` | Owner, Head of Sales | Bookings so far this month, and how many more the open quotations are likely to bring. |
+| `GET` | `/api/v1/insights/demand-stock` | Owner, Head of Sales | For each vehicle, customers quoted in the last 30 days and units available. |
+| `GET` | `/api/v1/insights/discount-results` | Owner | Quotations issued in the period and how many were accepted, by discount given. |
+| `GET` | `/api/v1/insights/stock-ageing` | Owner, Head of Sales | Unsold units by days since they arrived; units without an arrival date are counted apart. |
 
 ### Platform Admin: sign-in and sessions
 

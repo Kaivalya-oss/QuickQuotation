@@ -10,6 +10,7 @@ A quotation whose stored history fails its integrity check can't be viewed, prin
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Response
 from pydantic import BaseModel, Field, model_validator
@@ -71,6 +72,7 @@ class QuotationIn(BaseModel):
     call_back_at: Moment | None = None
     test_ride_at: Moment | None = None
     source: str | None = Field(None, max_length=60)  # how the customer found the showroom
+    urgency: Literal["HOT", "WARM", "COLD"] | None = None  # how soon they need the vehicle
 
     @model_validator(mode="after")
     def _distinct(self):
@@ -209,7 +211,7 @@ async def create(body: QuotationIn, response: Response, ctx: Ctx = Depends(busin
     from qq.showroom.quotation_lead import attach
 
     lead = await attach(ctx, quote, body.variant_id, lead_id=body.lead_id, call_back_at=body.call_back_at,
-                        test_ride_at=body.test_ride_at, source=body.source)
+                        test_ride_at=body.test_ride_at, source=body.source, urgency=body.urgency)
     await ctx.db.commit()
     return ok({**await _view(ctx, quote, response), "lead": lead})
 

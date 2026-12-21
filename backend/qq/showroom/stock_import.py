@@ -7,6 +7,7 @@ import csv
 import io
 import re
 import zipfile
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
@@ -16,13 +17,16 @@ from sqlalchemy.exc import IntegrityError
 from qq.errors import AppError, conflict, ok
 from qq.showroom.context import MANAGERS
 from qq.showroom.deps import Ctx, business
+from qq.showroom.reports import ist_today
+from qq.types import FIRST_YEAR
 from qq.showroom_db.catalogue import Brand, InventoryUnit, Variant, VehicleModel
 
 router = APIRouter(tags=["catalogue"])
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 2000
-TEMPLATE_HEADER = ["Vehicle", "Chassis number", "Engine number", "Colour"]
+TEMPLATE_HEADER = ["Vehicle", "Chassis number", "Engine number", "Colour", "Arrived on"]
+DATE_FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d-%m-%y", "%d-%b-%Y", "%d-%b-%y", "%d-%B-%Y")  # day before month, as in India
 
 # Column headings people use in dealer stock lists, after lower-casing and dropping punctuation.
 ALIASES = {
@@ -33,6 +37,8 @@ ALIASES = {
     "chassis": "chassis", "chassis number": "chassis", "chassis no": "chassis", "frame number": "chassis",
     "frame no": "chassis", "vin": "chassis", "vin number": "chassis",
     "engine": "engine", "engine number": "engine", "engine no": "engine",
+    "arrived on": "arrived", "arrived": "arrived", "arrival date": "arrived", "date of arrival": "arrived",
+    "received on": "arrived", "received date": "arrived", "date received": "arrived", "inward date": "arrived",
     "colour": "colour", "color": "colour", "colour name": "colour", "color name": "colour",
 }
 
@@ -48,6 +54,17 @@ def _cell(value) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return str(value).strip()
+
+
+def _date(text: str) -> date | None:
+    """An Excel date cell arrives as "2026-12-01 00:00:00"; typed dates are read day first."""
+    text = re.sub(r"[\s/.]+", "-", re.sub(r"[ T]00:00:00$", "", text))
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def _read_rows(data: bytes) -> list[list[str]]:
@@ -133,6 +150,7 @@ async def _check(ctx: Ctx, data: bytes) -> list[dict]:
         existing |= set((await ctx.db.execute(select(InventoryUnit.chassis_number).where(
             func.upper(InventoryUnit.chassis_number).in_(wanted[i:i + 500])))).scalars())
     existing = {c.upper() for c in existing}
+    today = ist_today()
     seen: set[str] = set()
     out = []
     for n, r in enumerate(body, start=2):  # row 1 is the heading, as the spreadsheet numbers it
@@ -143,6 +161,8 @@ async def _check(ctx: Ctx, data: bytes) -> list[dict]:
         else:
             vehicle = " ".join(x for x in (get(r, "brand"), get(r, "model"), get(r, "variant")) if x)
         chassis, engine, colour = get(r, "chassis").upper(), get(r, "engine"), get(r, "colour")
+        arrived_text = get(r, "arrived")
+        arrived = _date(arrived_text) if arrived_text else None
         key = _norm(vehicle)
         vid = full.get(key)
         problem = None
@@ -165,11 +185,15 @@ async def _check(ctx: Ctx, data: bytes) -> list[dict]:
             problem = "The engine number is too long (100 characters at most)."
         elif len(colour) > 50:
             problem = "The colour is too long (50 characters at most)."
+        elif arrived_text and (arrived is None or arrived.year < FIRST_YEAR):
+            problem = "The arrival date isn't clear. Write it like 25-12-2026 (day, month, year)."
+        elif arrived and arrived > today:
+            problem = "The arrival date is in the future."
         if chassis:
             seen.add(chassis)
         out.append({"row": n, "vehicle": vehicle, "variant_id": str(vid) if vid and not problem else None,
                     "chassis_number": chassis, "engine_number": engine or None, "colour": colour or None,
-                    "ok": problem is None, "problem": problem})
+                    "arrived_on": arrived.isoformat() if arrived else None, "ok": problem is None, "problem": problem})
     if not out:
         raise AppError("INVALID_FILE", "The file has a heading row but no units under it.", 422)
     return out
@@ -202,7 +226,8 @@ async def run_import(file: UploadFile = File(...), ctx: Ctx = Depends(business(*
         raise AppError("NOTHING_TO_IMPORT", "No row can be imported. Fix the problems shown and try again.", 422)
     for r in good:
         ctx.db.add(InventoryUnit(variant_id=r["variant_id"], chassis_number=r["chassis_number"],
-                                 engine_number=r["engine_number"], colour=r["colour"]))
+                                 engine_number=r["engine_number"], colour=r["colour"],
+                                 arrived_on=date.fromisoformat(r["arrived_on"]) if r["arrived_on"] else None))
     try:
         await ctx.db.flush()
     except IntegrityError:
@@ -229,7 +254,7 @@ async def template(format: str = Query("xlsx", pattern="^(csv|xlsx)$"), ctx: Ctx
         ws = wb.active
         ws.title = "Stock"
         ws.append(TEMPLATE_HEADER)
-        for letter, width in zip("ABCD", (40, 24, 20, 16)):
+        for letter, width in zip("ABCDE", (40, 24, 20, 16, 16)):
             ws.column_dimensions[letter].width = width
         vs = wb.create_sheet("Vehicle names")
         vs.append(["Copy a name from here into the Vehicle column"])

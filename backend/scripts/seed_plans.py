@@ -30,7 +30,8 @@ ADVANCED = {
     **INTERMEDIATE,
     "pdf.custom_template": True, "leads.auto_escalation": True, "analytics.performance_comparison": True,
     "analytics.conversion_funnel": True, "analytics.response_time": True,
-    "analytics.followup_effectiveness": True, "support.priority": True,
+    "analytics.followup_effectiveness": True, "analytics.booking_forecast": True, "analytics.demand_stock": True,
+    "analytics.discount_results": True, "analytics.stock_ageing": True, "support.priority": True,
     "team.max_staff": 20, "comm.whatsapp_monthly_messages": 750, "comm.email_monthly_messages": 4000,
 }
 PLANS = [

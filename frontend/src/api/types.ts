@@ -21,6 +21,7 @@ export interface Offer {
 export interface InventoryUnit {
   id: string; variant_id: string; chassis_number: string; engine_number: string | null; colour: string | null;
   status: "AVAILABLE" | "RESERVED" | "SOLD"; reserved_for_quotation_id: string | null; reserved_at: string | null;
+  arrived_on: string | null; sold_at: string | null;
 }
 
 export interface DiscountValue { type: "AMOUNT" | "PERCENTAGE"; value: string; amount: string }
@@ -56,8 +57,9 @@ export interface Message {
 }
 
 export type LeadStatus = "NEW" | "CONTACTED" | "TEST_RIDE" | "BOOKED" | "LOST";
+export type Urgency = "HOT" | "WARM" | "COLD";
 export interface Lead {
-  id: string; status: LeadStatus; version: number; source: string | null; notes: string | null;
+  id: string; urgency: Urgency | null; status: LeadStatus; version: number; source: string | null; notes: string | null;
   lost_reason: string | null; customer: { id: string; name: string; phone: string }; assigned_to: string | null;
   created_by: string; interested_variant_id: string | null; quotation_ids: string[]; last_activity_at: string;
   closed_at: string | null; created_at: string;

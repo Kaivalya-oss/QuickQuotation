@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Page } from "../api/client";
-import type { Activity, Customer, FollowUp, Lead, LeadStatus, Quotation, TestRide, Variant } from "../api/types";
+import type { Activity, Customer, FollowUp, Lead, LeadStatus, Quotation, TestRide, Urgency, Variant } from "../api/types";
 import { day, titleCase, when } from "../components/format";
 import { AssigneeSelect, useMembers } from "../components/people";
 import { Empty, ErrorText, Modal, PageHeader, Pager, Status } from "../components/ui";
@@ -10,6 +10,7 @@ import { useCustomerSearch } from "./Customers";
 import { FollowUpForm } from "./FollowUps";
 import { TestRideForm } from "./TestRides";
 import { SOURCE_LIST, SourceSuggestions } from "../components/source";
+import { URGENCIES, URGENCY, UrgencyBadge, UrgencySelect } from "../components/urgency";
 import { useVariants, vehicleName } from "./Vehicles";
 
 // Approved rules: forward only (skipping allowed), any open lead can be lost; BOOKED and LOST are final.
@@ -23,14 +24,15 @@ export function Leads() {
   const [params] = useSearchParams();
   const alert = params.get("alert"); // from "N leads have been ignored": show those leads only
   const [status, setStatus] = useState("");
+  const [urgency, setUrgency] = useState("");
   const [search, setSearch] = useState("");
   const [unassigned, setUnassigned] = useState(params.get("unassigned") === "true");
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const list = useQuery({
-    queryKey: ["leads", status, search, unassigned, alert, page],
+    queryKey: ["leads", status, urgency, search, unassigned, alert, page],
     queryFn: () => api<Page<Lead>>(`/api/v1/leads?page=${page}&page_size=20${status ? `&status=${status}` : ""}` +
-      `${unassigned ? "&unassigned=true" : ""}${alert ? `&alert=${encodeURIComponent(alert)}` : ""}&search=${encodeURIComponent(search)}`),
+      `${urgency ? `&urgency=${urgency}` : ""}${unassigned ? "&unassigned=true" : ""}${alert ? `&alert=${encodeURIComponent(alert)}` : ""}&search=${encodeURIComponent(search)}`),
   });
   return (
     <div className="stack">
@@ -45,15 +47,20 @@ export function Leads() {
             <option value="">All statuses</option>
             {[...PIPELINE, "LOST"].map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
           </select>
+          <select value={urgency} onChange={(e) => { setUrgency(e.target.value); setPage(1); }} aria-label="Urgency">
+            <option value="">Hot, warm and cold</option>
+            {URGENCIES.map((u) => <option key={u} value={u}>{URGENCY[u].label}: {URGENCY[u].meaning}</option>)}
+          </select>
           {manager && <label className="check"><input type="checkbox" checked={unassigned}
             onChange={(e) => { setUnassigned(e.target.checked); setPage(1); }} /> Unassigned only</label>}
         </div>
         {list.data?.items.length ? (
           <table>
-            <thead><tr><th>Customer</th><th>Status</th><th>Source</th><th>Assigned to</th><th>Last activity</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Urgency</th><th>Status</th><th>Source</th><th>Assigned to</th><th>Last activity</th></tr></thead>
             <tbody>{list.data.items.map((l) => (
               <tr key={l.id} className="clickable" onClick={() => navigate(`/leads/${l.id}`)}>
                 <td>{l.customer.name}{l.customer.phone && <span className="muted small"> · {l.customer.phone}</span>}</td>
+                <td><UrgencyBadge value={l.urgency} /></td>
                 <td><Status value={l.status} /></td><td>{l.source ?? "—"}</td><td>{nameOf(l.assigned_to)}</td>
                 <td>{when(l.last_activity_at)}</td>
               </tr>
@@ -74,10 +81,10 @@ function LeadForm({ onClose, onSaved }: { onClose: () => void; onSaved: (l: Lead
   const customers = useCustomerSearch(search);
   const variants = useVariants();
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const [d, setD] = useState({ assigned_to: "", source: "", interested_variant_id: "", notes: "" });
+  const [d, setD] = useState({ assigned_to: "", source: "", interested_variant_id: "", notes: "", urgency: "" as Urgency | "" });
   const save = useMutation({
     mutationFn: () => api<Lead>("/api/v1/leads", { body: { customer_id: customer!.id, assigned_to: d.assigned_to || null,
-      source: d.source || null, interested_variant_id: d.interested_variant_id || null, notes: d.notes || null } }),
+      urgency: d.urgency || null, source: d.source || null, interested_variant_id: d.interested_variant_id || null, notes: d.notes || null } }),
     onSuccess: (l) => { qc.invalidateQueries({ queryKey: ["leads"] }); onSaved(l); onClose(); },
   });
   return (
@@ -101,6 +108,7 @@ function LeadForm({ onClose, onSaved }: { onClose: () => void; onSaved: (l: Lead
           </select>
         </label>
       </div>
+      <UrgencySelect value={d.urgency} onChange={(urgency) => setD({ ...d, urgency })} />
       <label>Notes<textarea rows={2} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })} /></label>
       {!customer && <p className="muted small">Choose a customer to continue.</p>}
       <ErrorText error={save.error} />
@@ -141,6 +149,7 @@ export function LeadDetail() {
       <section className="card">
         <dl className="facts">
           <dt>Phone</dt><dd>{l.customer.phone || "—"}</dd><dt>Assigned to</dt><dd>{nameOf(l.assigned_to)}</dd>
+          <dt>Urgency</dt><dd>{l.urgency ? <><UrgencyBadge value={l.urgency} /> <span className="muted small">{URGENCY[l.urgency].meaning}</span></> : "—"}</dd>
           <dt>Source</dt><dd>{l.source ?? "—"}</dd>
           <dt>Interested in</dt><dd>{!l.interested_variant_id ? "—" : interested.data ? vehicleName(interested.data) : interested.isError ? "A vehicle no longer listed" : "…"}</dd>
           <dt>Created</dt><dd>{when(l.created_at)}</dd>
@@ -212,21 +221,22 @@ function useVehicle(id: string | null | undefined) {
     queryFn: () => api<Variant>(`/api/v1/vehicles/${id}`) });
 }
 
-/** Source, interested vehicle and notes: the details a typing slip can get wrong. */
+/** Urgency, source, interested vehicle and notes: the details a typing slip can get wrong. */
 function EditLeadDialog({ lead, onClose, onDone }: { lead: Lead; onClose: () => void; onDone: () => void }) {
   const variants = useVariants();
   const [d, setD] = useState({ source: lead.source ?? "", interested_variant_id: lead.interested_variant_id ?? "",
-    notes: lead.notes ?? "" });
+    notes: lead.notes ?? "", urgency: (lead.urgency ?? "") as Urgency | "" });
   const current = useVehicle(lead.interested_variant_id);
   const listed = variants.data?.items.some((v) => v.id === lead.interested_variant_id);
   const save = useMutation({
     mutationFn: () => api(`/api/v1/leads/${lead.id}`, { method: "PUT", headers: { "If-Match": `"${lead.version}"` },
-      body: { source: d.source.trim() || null, interested_variant_id: d.interested_variant_id || null,
+      body: { urgency: d.urgency || null, source: d.source.trim() || null, interested_variant_id: d.interested_variant_id || null,
         notes: d.notes.trim() || null } }),
     onSuccess: () => { onDone(); onClose(); },
   });
   return (
     <Modal open title="Edit lead" onClose={onClose} busy={save.isPending} onSubmit={() => save.mutate()}>
+      <UrgencySelect value={d.urgency} onChange={(urgency) => setD({ ...d, urgency })} />
       <label>Source<input value={d.source} maxLength={60} list={SOURCE_LIST} placeholder="Walk-in, phone call, website…"
         onChange={(e) => setD({ ...d, source: e.target.value })} /><SourceSuggestions /></label>
       <label>Interested in

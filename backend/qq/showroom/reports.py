@@ -363,7 +363,8 @@ async def export_leads(from_: Day | None = Query(None, alias="from"), to: Day | 
         query = query.where(Lead.assigned_to_membership_id == ctx.mid)
     rows = [[(lead.created_at + IST).strftime("%Y-%m-%d %H:%M"), lead.status, cust.name, cust.phone, lead.source,
              people.get(lead.assigned_to_membership_id, {}).get("name") if lead.assigned_to_membership_id else
-             "Unassigned", (lead.last_activity_at + IST).strftime("%Y-%m-%d %H:%M"), lead.lost_reason]
+             "Unassigned", (lead.last_activity_at + IST).strftime("%Y-%m-%d %H:%M"), lead.lost_reason,
+             (lead.urgency or "").title()]
             for lead, cust in (await ctx.db.execute(query)).tuples()]
     return _file(f"leads_{d1}_{d2}", ["Created (IST)", "Status", "Customer", "Phone", "Source", "Assigned to",
-                                      "Last activity (IST)", "Lost reason"], rows, format)
+                                      "Last activity (IST)", "Lost reason", "Urgency"], rows, format)

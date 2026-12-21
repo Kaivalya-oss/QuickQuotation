@@ -139,5 +139,8 @@ class InventoryUnit(ShowroomBase):
     reserved_for_quotation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     reserved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reserved_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    arrived_on: Mapped[date | None] = mapped_column(Date)  # None: not known
+    sold_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sold_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
