@@ -38,6 +38,7 @@ interface BrandSettings {
   contact_phone: string | null; contact_email: string | null; terms: string | null; footer_text: string | null;
   show_signature: boolean; signature_label: string | null;
 }
+const STYLE_NAMES: Record<string, string> = { PRICE_FIRST: "Big price first", PHONE: "Phone-friendly (for WhatsApp)" };
 interface BrandInfo { settings: BrandSettings; presets: { key: string; accent_color: string }[];
   advanced_branding_included: boolean; not_applied: string[] }
 
@@ -95,7 +96,7 @@ function Branding() {
         <div className="grid-3">
           <label>Style<select value={s.preset} onChange={(e) => { const p = info.data!.presets.find((x) => x.key === e.target.value);
             setSaved(false); setS({ ...s, preset: e.target.value, accent_color: p?.accent_color ?? s.accent_color }); }}>
-            {info.data.presets.map((p) => <option key={p.key} value={p.key}>{titleCase(p.key)}</option>)}</select></label>
+            {info.data.presets.map((p) => <option key={p.key} value={p.key}>{STYLE_NAMES[p.key] ?? titleCase(p.key)}</option>)}</select></label>
           <label>Accent colour<input type="color" value={s.accent_color} onChange={set("accent_color")} /></label>
           <label>Display name<input value={s.display_name ?? ""} onChange={set("display_name")} placeholder="Shown at the top" /></label>
         </div>

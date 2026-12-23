@@ -27,7 +27,8 @@ from qq.storage import object_store
 
 router = APIRouter(prefix="/pdf-settings", tags=["pdf-settings"])
 
-PRESET_COLOURS = {"STANDARD": "#1f4e79", "MINIMAL": "#333333", "BOLD": "#b22222"}
+PRESET_COLOURS = {"STANDARD": "#1f4e79", "MINIMAL": "#333333", "BOLD": "#b22222", "PRICE_FIRST": "#0f6e56",
+                  "PHONE": "#1f4e79"}
 BASIC = ("preset", "display_name", "accent_color", "logo_file_id", "show_logo", "contact_phone", "contact_email",
          "terms")
 ADVANCED_DEFAULTS = {"footer_text": None, "show_signature": False, "signature_label": None}

@@ -158,3 +158,23 @@ async def test_read_only_showrooms_cant_change_branding(admin, showroom):
     r = await showroom.put(P, headers=H(s.owner), json=BASIC)
     assert r.status_code == 403 and r.json()["error"]["code"] == "SHOWROOM_READ_ONLY"
     assert (await showroom.get(P, headers=H(s.owner))).status_code == 200
+
+
+async def test_price_first_and_phone_designs(admin, showroom):
+    s = await team(admin, showroom)
+    keys = [p["key"] for p in (await showroom.get(P, headers=H(s.owner))).json()["data"]["presets"]]
+    assert {"PRICE_FIRST", "PHONE"} <= set(keys)
+    for preset, accent, width, words in (("PRICE_FIRST", "#0f6e56", b"595", "How it adds up"),
+                                         ("PHONE", "#1f4e79", b"297", "here is your price")):
+        r = await showroom.post(f"{P}/restore-default", headers=H(s.owner), json={"preset": preset})
+        assert r.status_code == 200 and r.json()["data"]["accent_color"] == accent
+        assert (await showroom.put(P, headers=H(s.owner), json={**BASIC, "preset": preset})).status_code == 200
+        _, pdf = await issued_pdf(showroom, s)
+        text = pdf_text(pdf)
+        assert "Velo Motors Pune" in text and "Final price" in text and words in text
+        assert "Booking amount is non-refundable" in text            # terms still printed
+        assert re.search(rb"/MediaBox \[ 0 0 " + width, pdf)           # A4, or the narrow phone page
+        r = await showroom.post(f"{P}/preview", headers=H(s.owner),
+                                json={"settings": {**BASIC, "preset": preset}, "kind": "comparison"})
+        assert r.status_code == 200 and "Deluxe" in pdf_text(r.content)
+    assert (await showroom.put(P, headers=H(s.owner), json={**BASIC, "preset": "FANCY"})).status_code == 422

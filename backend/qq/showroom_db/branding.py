@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from qq.showroom_db.models import ShowroomBase, created, pk, updated
 
 # PROVISIONAL (needs product-owner approval): the specs name "standard PDF templates" for Basic but not which.
-PRESETS = ("STANDARD", "MINIMAL", "BOLD")
+PRESETS = ("STANDARD", "MINIMAL", "BOLD", "PRICE_FIRST", "PHONE")
 
 
 class UploadedFile(ShowroomBase):
