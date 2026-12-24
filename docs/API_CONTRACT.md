@@ -623,6 +623,10 @@ subscription or add credits. A payment that no longer fits (`ATTENTION`) waits f
 | `POST` | `/api/v1/showroom/pdf-settings/logo` | Owner, Head of Sales | PNG or JPEG up to 1 MB. |
 | `GET` | `/api/v1/showroom/pdf-settings/logo/{logo_id}` | Owner, Head of Sales | Downloads an uploaded logo. |
 | `DELETE` | `/api/v1/showroom/pdf-settings/logo/{logo_id}` | Owner, Head of Sales | Deletes an uploaded logo for good. |
+| `POST` | `/api/v1/showroom/pdf-settings/banner` | Owner, Head of Sales | The Dealer design's banner: PNG or JPEG up to 5 MB. Needs `pdf.advanced_branding`. |
+| `GET` | `/api/v1/showroom/pdf-settings/banner/{banner_id}` | Owner, Head of Sales | Downloads an uploaded banner. |
+| `DELETE` | `/api/v1/showroom/pdf-settings/banner/{banner_id}` | Owner, Head of Sales | Deletes an uploaded banner for good. |
+| `PUT` | `/api/v1/showroom/pdf-settings/payment` | Owner | Bank and UPI details and the booking amount, printed by the Dealer design. Needs `pdf.advanced_branding`, except to clear them. |
 | `POST` | `/api/v1/showroom/pdf-settings/preview` | Owner, Head of Sales | Renders a sample quotation with unsaved settings. |
 
 ### Customer reminders and messaging allowance

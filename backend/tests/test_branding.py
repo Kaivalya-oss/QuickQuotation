@@ -178,3 +178,117 @@ async def test_price_first_and_phone_designs(admin, showroom):
                                 json={"settings": {**BASIC, "preset": preset}, "kind": "comparison"})
         assert r.status_code == 200 and "Deluxe" in pdf_text(r.content)
     assert (await showroom.put(P, headers=H(s.owner), json={**BASIC, "preset": "FANCY"})).status_code == 422
+
+
+PAYMENT = {"bank_name": "Sample Bank", "bank_account_name": "Velo Motors", "bank_account_number": "001234567890",
+           "bank_ifsc": "SAMP0000001", "upi_id": "velo@samplebank", "booking_amount": "5000"}
+
+
+async def dealer(admin, showroom, advanced=True):
+    s = await team(admin, showroom)
+    if advanced:
+        await assign(admin, s.tok, s.tenant["id"], await plan(admin, s.tok, {"pdf.advanced_branding": True}))
+    r = await showroom.put(P, headers=H(s.owner), json={**BASIC, "preset": "DEALER"})
+    assert r.status_code == 200, r.text
+    return s
+
+
+async def test_dealer_design_on_the_basic_plan(admin, showroom):
+    s = await dealer(admin, showroom, advanced=False)
+    r = await showroom.put(f"{B}/customers/{s.customer['id']}", headers=H(s.owner), json={
+        "name": "Rahul Sharma", "phone": "9822011223", "address": "Kothrud,\nPune"})
+    assert r.status_code == 200, r.text
+    q, pdf = await issued_pdf(showroom, s)
+    text = pdf_text(pdf)
+    for words in ("Velo Motors Pune", "Kothrud, Pune", "Salesperson", "RTO and insurance", "Rupees ", "Booking amount",
+                  "Customer's signature", "Thank you for choosing"):
+        assert words in text, words
+    assert "Scan to pay" not in text and "Rs " not in text
+    # The banner, social links and payment details need the higher plan.
+    r = await showroom.put(P, headers=H(s.owner), json={**BASIC, "preset": "DEALER", "social_instagram": "velo"})
+    assert r.json()["error"]["code"] == "PLAN_FEATURE_NOT_INCLUDED"
+    assert (await showroom.put(f"{P}/payment", headers=H(s.owner), json=PAYMENT)).status_code == 403
+    assert (await showroom.put(f"{P}/payment", headers=H(s.owner), json={})).status_code == 200
+    assert (await showroom.post(f"{P}/banner", headers=H(s.owner),
+                                files={"file": ("b.png", png(), "image/png")})).status_code == 403
+
+
+async def test_only_the_owner_changes_payment_details(admin, showroom):
+    s = await dealer(admin, showroom)
+    url = f"{P}/payment"
+    for person in (s.head, s.sp1):
+        assert (await showroom.put(url, headers=H(person["tok"]), json=PAYMENT)).status_code == 403
+    for bad in ({"bank_ifsc": "SAMP1000001"}, {"bank_account_number": "12 34"}, {"bank_name": None}, {"upi_id": "velo"},
+                {"booking_amount": "0"}, {"upi_id": "a@b&am=1"}):
+        assert (await showroom.put(url, headers=H(s.owner), json={**PAYMENT, **bad})).status_code == 422, bad
+    assert (await showroom.put(url, headers=H(s.owner), json={"booking_amount": "5000"})).status_code == 422
+    r = await showroom.put(url, headers=H(s.owner), json=PAYMENT)
+    assert r.status_code == 200 and r.json()["data"]["booking_amount"] == "5000.00"
+    seen = (await showroom.get(P, headers=H(s.head["tok"]))).json()["data"]
+    assert seen["payment"]["upi_id"] == "velo@samplebank" and seen["can_edit_payment"] is False
+    # Neither saving the look nor restoring it touches them, and the log names what changed without the details.
+    assert (await showroom.put(P, headers=H(s.head["tok"]), json={**BASIC, "preset": "DEALER"})).status_code == 200
+    assert (await showroom.post(f"{P}/restore-default", headers=H(s.head["tok"]), json={"preset": "DEALER"})).status_code == 200
+    now = (await showroom.get(P, headers=H(s.owner))).json()["data"]
+    assert now["payment"]["bank_account_number"] == PAYMENT["bank_account_number"] and now["can_edit_payment"] is True
+    conn = await runtime_conn(s)
+    try:
+        details = await conn.fetchval("SELECT details::text FROM activity_log WHERE action = 'PDF_PAYMENT_DETAILS_SAVED'")
+    finally:
+        await conn.close()
+    assert "bank_account_number" in details and PAYMENT["bank_account_number"] not in details
+
+    q, pdf = await issued_pdf(showroom, s)
+    text = pdf_text(pdf)
+    assert "Scan to pay" in text and PAYMENT["bank_account_number"] in text and "SAMP0000001" in text
+    draft = await quote(showroom, s.owner, s)
+    text = pdf_text((await showroom.get(f"{B}/quotations/{draft['id']}/pdf", headers=H(s.owner))).content)
+    assert "DRAFT" in text and "Scan to pay" not in text      # nobody should pay against a draft
+    await showroom.put(P, headers=H(s.owner), json=BASIC)     # other designs never print them
+    _, pdf = await issued_pdf(showroom, s)
+    assert PAYMENT["bank_account_number"] not in pdf_text(pdf)
+    # A plan that loses the feature stops printing them but keeps them.
+    await showroom.put(P, headers=H(s.owner), json={**BASIC, "preset": "DEALER"})
+    await assign(admin, s.tok, s.tenant["id"], await plan(admin, s.tok, {}))
+    _, pdf = await issued_pdf(showroom, s)
+    assert "Scan to pay" not in pdf_text(pdf)
+    assert (await showroom.get(P, headers=H(s.owner))).json()["data"]["payment"]["upi_id"] == "velo@samplebank"
+
+
+async def test_banner_upload_use_and_delete(admin, showroom):
+    s = await dealer(admin, showroom)
+    async def up(data, tok=s.owner):
+        return await showroom.post(f"{P}/banner", headers=H(tok), files={"file": ("b.png", data, "image/png")})
+    assert (await up(png(), s.sp1["tok"])).status_code == 403
+    assert (await up(b"not an image")).status_code == 422
+    r = await up(png(1600, 400))
+    assert r.status_code == 201, r.text
+    banner = r.json()["data"]["banner_id"]
+    got = await showroom.get(f"{P}/banner/{banner}", headers=H(s.owner))
+    assert Image.open(io.BytesIO(got.content)).format == "JPEG"
+    # A banner is not a logo, or the other way round.
+    assert (await showroom.get(f"{P}/logo/{banner}", headers=H(s.owner))).status_code == 404
+    assert (await showroom.put(P, headers=H(s.owner), json={**BASIC, "logo_file_id": banner})).status_code == 404
+    look = {**BASIC, "preset": "DEALER", "banner_file_id": banner, "social_instagram": "velo.motors"}
+    assert (await showroom.put(P, headers=H(s.owner), json=look)).status_code == 200
+    q, pdf = await issued_pdf(showroom, s)
+    assert b"/Subtype /Image" in pdf and "velo.motors" in pdf_text(pdf)
+    r = await showroom.delete(f"{P}/banner/{banner}", headers=H(s.owner))
+    assert r.status_code == 200 and r.json()["data"]["banner_file_id"] is None
+    assert (await showroom.get(f"{P}/banner/{banner}", headers=H(s.owner))).status_code == 404
+    again = await showroom.get(f"{B}/quotations/{q['id']}/pdf", headers=H(s.owner))
+    assert again.content == pdf  # a PDF already made keeps its banner
+
+
+def test_dealer_words_and_upi_link():
+    from decimal import Decimal
+
+    from qq.showroom.pdf_dealer import rupees_in_words, upi_link
+
+    assert rupees_in_words("97600.00") == "Rupees ninety-seven thousand six hundred only"
+    assert rupees_in_words("182192.50") == ("Rupees one lakh eighty-two thousand one hundred ninety-two and fifty "
+                                            "paise only")
+    assert rupees_in_words("0") == "Rupees zero only"
+    link, amount = upi_link({**PAYMENT, "bank_account_name": "A & B Motors"}, "x", "QQ-1", Decimal("90000"))
+    assert link == "upi://pay?pa=velo@samplebank&pn=A%20%26%20B%20Motors&am=5000.00&cu=INR&tn=Booking%20QQ-1"
+    assert "am=" not in upi_link(PAYMENT, "x", "QQ-1", Decimal("4000"))[0]

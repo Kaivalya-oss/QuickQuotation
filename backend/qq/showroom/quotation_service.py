@@ -205,6 +205,17 @@ async def identifying(ctx: Ctx, customer_id) -> dict:
     return {"name": c.name, "phone": c.phone, "email": c.email} if c else {}
 
 
+async def document_people(ctx: Ctx, quote: Quotation) -> dict:
+    """The people a PDF names. Kept with the identifying data, outside the hash, so deleting the customer removes it."""
+    from qq.showroom_db.models import StaffProfile
+
+    c = await ctx.db.get(Customer, quote.customer_id)
+    staff = await ctx.db.get(StaffProfile, quote.created_by_membership_id)
+    name = staff.display_name if staff else None
+    return {**await identifying(ctx, quote.customer_id), "address": c.address if c else None,
+            "salesperson": name if name and "@" not in name else None}  # someone with no name shows as their email
+
+
 # ---------- audit ----------
 
 async def record(ctx: Ctx, quote: Quotation, op: str, *, reason: str | None = None, changes: list | None = None,
@@ -317,7 +328,8 @@ async def snapshot(ctx: Ctx, quote: Quotation, trigger: str, presentation: dict 
     snap = QuotationStateSnapshot(
         quotation_id=quote.id, quotation_version=quote.version, as_of_audit_sequence_number=quote.current_audit_sequence,
         trigger_event=trigger, customer_id=quote.customer_id, commercial_snapshot=state,
-        identifying_snapshot=await identifying(ctx, quote.customer_id),
+        identifying_snapshot=await (document_people(ctx, quote) if presentation is not None
+                                    else identifying(ctx, quote.customer_id)),
         snapshot_hash=hashlib.sha256(canonical(state).encode()).hexdigest(), captured_by_membership_id=ctx.mid)
     ctx.db.add(snap)
     await ctx.db.flush()

@@ -36,38 +36,52 @@ export function Settings() {
 interface BrandSettings {
   preset: string; display_name: string | null; accent_color: string; logo_file_id: string | null; show_logo: boolean;
   contact_phone: string | null; contact_email: string | null; terms: string | null; footer_text: string | null;
-  show_signature: boolean; signature_label: string | null;
+  show_signature: boolean; signature_label: string | null; banner_file_id: string | null;
+  social_instagram: string | null; social_facebook: string | null;
 }
-const STYLE_NAMES: Record<string, string> = { PRICE_FIRST: "Big price first", PHONE: "Phone-friendly (for WhatsApp)" };
+interface PaymentDetails { bank_name: string | null; bank_account_name: string | null; bank_account_number: string | null;
+  bank_ifsc: string | null; upi_id: string | null; booking_amount: string | null }
+const STYLE_NAMES: Record<string, string> = { PRICE_FIRST: "Big price first", PHONE: "Phone-friendly (for WhatsApp)",
+  DEALER: "Dealer (full form)" };
 interface BrandInfo { settings: BrandSettings; presets: { key: string; accent_color: string }[];
-  advanced_branding_included: boolean; not_applied: string[] }
+  advanced_branding_included: boolean; not_applied: string[]; payment: PaymentDetails; can_edit_payment: boolean }
+
+/** A stored logo or banner as an address an <img> can show (the file needs the sign-in token, so it can't be linked). */
+function useStoredImage(kind: "logo" | "banner", id: string | null | undefined) {
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    let url: string | null = null;
+    let current = true;
+    setShown(null);
+    if (id) {
+      api<Response>(`/api/v1/showroom/pdf-settings/${kind}/${id}`, { raw: true }).then((r) => r.blob())
+        .then((b) => { if (current) { url = URL.createObjectURL(b); setShown(url); } }).catch(() => undefined);
+    }
+    return () => { current = false; if (url) URL.revokeObjectURL(url); };
+  }, [kind, id]);
+  return shown;
+}
 
 function Branding() {
   const qc = useQueryClient();
   const info = useQuery({ queryKey: ["pdf-settings"], queryFn: () => api<BrandInfo>("/api/v1/showroom/pdf-settings") });
   const [s, setS] = useState<BrandSettings | null>(null);
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const logoUrl = useStoredImage("logo", s?.logo_file_id);
+  const bannerUrl = useStoredImage("banner", s?.banner_file_id);
   const [saved, setSaved] = useState(false);
   useEffect(() => { if (info.data) setS(info.data.settings); }, [info.data]);
-  useEffect(() => {
-    let url: string | null = null;
-    if (s?.logo_file_id) {
-      api<Response>(`/api/v1/showroom/pdf-settings/logo/${s.logo_file_id}`, { raw: true })
-        .then((r) => r.blob()).then((b) => { url = URL.createObjectURL(b); setLogoUrl(url); }).catch(() => setLogoUrl(null));
-    } else setLogoUrl(null);
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [s?.logo_file_id]);
 
   const body = () => ({ ...s!, display_name: s!.display_name || null, contact_phone: s!.contact_phone || null,
     contact_email: s!.contact_email || null, terms: s!.terms || null, footer_text: s!.footer_text || null,
-    signature_label: s!.signature_label || null });
+    signature_label: s!.signature_label || null, social_instagram: s!.social_instagram || null,
+    social_facebook: s!.social_facebook || null });
   const save = useMutation({
     mutationFn: () => api<BrandSettings>("/api/v1/showroom/pdf-settings", { method: "PUT", body: body() }),
     onSuccess: () => { setSaved(true); qc.invalidateQueries({ queryKey: ["pdf-settings"] }); },
   });
   const preview = useMutation({
     mutationFn: async () => openPdf(await api<Response>("/api/v1/showroom/pdf-settings/preview",
-      { body: { settings: body(), kind: "comparison" }, raw: true })),
+      { body: { settings: body(), kind: s!.preset === "DEALER" ? "single" : "comparison" }, raw: true })),
   });
   const upload = useMutation({
     mutationFn: (file: File) => { const f = new FormData(); f.append("file", file);
@@ -78,6 +92,15 @@ function Branding() {
   const removeLogo = useMutation({
     mutationFn: (id: string) => api(`/api/v1/showroom/pdf-settings/logo/${id}`, { method: "DELETE" }),
     onSuccess: () => setS({ ...s!, logo_file_id: null, show_logo: false }),
+  });
+  const uploadBanner = useMutation({
+    mutationFn: (file: File) => { const f = new FormData(); f.append("file", file);
+      return api<{ banner_id: string }>("/api/v1/showroom/pdf-settings/banner", { body: f }); },
+    onSuccess: (r) => { setSaved(false); setS((now) => now && { ...now, banner_file_id: r.banner_id }); },
+  });
+  const removeBanner = useMutation({
+    mutationFn: (id: string) => api(`/api/v1/showroom/pdf-settings/banner/${id}`, { method: "DELETE" }),
+    onSuccess: () => setS((now) => now && { ...now, banner_file_id: null }),
   });
   const restore = useMutation({
     mutationFn: (preset: string) => api<BrandSettings>("/api/v1/showroom/pdf-settings/restore-default", { body: { preset } }),
@@ -90,6 +113,7 @@ function Branding() {
   const advanced = info.data.advanced_branding_included;
 
   return (
+    <div className="stack">
     <form className="stack" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       <section className="card stack">
         <h2>Look</h2>
@@ -127,18 +151,79 @@ function Branding() {
             <label className="check"><input type="checkbox" checked={s.show_signature} onChange={set("show_signature")} /> Signature block</label>
             <label>Signature label<input value={s.signature_label ?? ""} onChange={set("signature_label")} placeholder="Authorised signatory" /></label>
           </div>
+          {s.preset === "DEALER" && <>
+            <p className="muted small">The Dealer style always has signature spaces. It can also show these:</p>
+            <div className="actions">
+              {bannerUrl && <img src={bannerUrl} alt="Current banner" style={{ maxHeight: 72, maxWidth: "100%" }} />}
+              <label>Banner photo<input type="file" accept="image/png,image/jpeg" disabled={uploadBanner.isPending}
+                onChange={(e) => { if (e.target.files?.[0]) uploadBanner.mutate(e.target.files[0]); e.target.value = ""; }} /></label>
+              {s.banner_file_id && <button type="button" className="link danger" disabled={removeBanner.isPending}
+                onClick={() => { if (confirm("Delete this banner? PDFs already made keep theirs.")) removeBanner.mutate(s.banner_file_id!); }}>
+                Delete banner</button>}
+            </div>
+            <p className="muted small">PNG or JPEG up to 5 MB. A wide picture fills the top of the page; other shapes sit beside your name.
+              Only use brand logos and photos you're allowed to use.</p>
+            <div className="grid-2">
+              <label>Instagram name<input value={s.social_instagram ?? ""} maxLength={30} onChange={set("social_instagram")} /></label>
+              <label>Facebook page name<input value={s.social_facebook ?? ""} maxLength={60} onChange={set("social_facebook")} /></label>
+            </div>
+          </>}
         </fieldset>
         {!advanced && info.data.not_applied.length > 0 && (
           <p className="muted small">Saved advanced options aren't printed on your current plan.</p>)}
       </section>
-      <ErrorText error={save.error ?? preview.error ?? upload.error ?? restore.error ?? removeLogo.error} />
+      <ErrorText error={save.error ?? preview.error ?? upload.error ?? restore.error ?? removeLogo.error
+        ?? uploadBanner.error ?? removeBanner.error} />
       {saved && <p className="success">Saved. New PDFs use these settings; PDFs already made don't change.</p>}
       <div className="actions">
         <button className="primary" type="submit" disabled={save.isPending}>Save</button>
         <button type="button" onClick={() => preview.mutate()} disabled={preview.isPending}>Preview</button>
-        <button type="button" className="link" onClick={() => { if (confirm("Reset to the default look? Your logo stays.")) restore.mutate(s.preset); }}>
+        <button type="button" className="link" onClick={() => { if (confirm("Reset to the default look? Your logo, banner and payment details stay.")) restore.mutate(s.preset); }}>
           Restore defaults</button>
       </div>
+    </form>
+    {s.preset === "DEALER" && <Payment info={info.data} />}
+    </div>
+  );
+}
+
+/** Where the Dealer style tells customers to pay. Saved apart from the look, and only by the Owner. */
+function Payment({ info }: { info: BrandInfo }) {
+  const qc = useQueryClient();
+  const [p, setP] = useState(info.payment);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { setP(info.payment); }, [info.payment]);
+  const filled = Object.values(p).some(Boolean);
+  const save = useMutation({
+    mutationFn: () => api<PaymentDetails>("/api/v1/showroom/pdf-settings/payment", { method: "PUT",
+      body: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v?.trim() || null])) }),
+    // Only the payment part is replaced, so unsaved changes to the look stay on screen.
+    onSuccess: (r) => { setSaved(true); setP(r);
+      qc.setQueryData<BrandInfo>(["pdf-settings"], (now) => now && { ...now, payment: r }); },
+  });
+  const field = (k: keyof PaymentDetails, tidy: (v: string) => string = (v) => v) => ({
+    value: p[k] ?? "", onChange: (e: { target: { value: string } }) => { setSaved(false); setP({ ...p, [k]: tidy(e.target.value) }); } });
+  const nospace = (v: string) => v.replace(/\s/g, "");
+  const locked = !info.can_edit_payment || (!info.advanced_branding_included && !filled);
+  return (
+    <form className="card stack" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <h2>Payment details {!info.advanced_branding_included && <span className="status grey">Not in your plan</span>}</h2>
+      <p className="muted small">Printed on Dealer style quotations, so customers can pay the booking amount.
+        {info.can_edit_payment ? " Check every digit: customers' money goes to this account." : " Only the Owner can change these."}</p>
+      <fieldset disabled={locked} className="stack">
+        <div className="grid-2">
+          <label>UPI ID<input {...field("upi_id", nospace)} maxLength={100} placeholder="showroom@bank" /></label>
+          <label>Booking amount (₹)<input {...field("booking_amount", nospace)} inputMode="decimal" placeholder="5000" /></label>
+          <label>Bank name<input {...field("bank_name")} maxLength={80} /></label>
+          <label>Account holder's name<input {...field("bank_account_name")} maxLength={120} /></label>
+          <label>Account number<input {...field("bank_account_number", nospace)} inputMode="numeric" maxLength={18} autoComplete="off" /></label>
+          <label>IFSC<input {...field("bank_ifsc", (v) => nospace(v).toUpperCase())} maxLength={11} /></label>
+        </div>
+      </fieldset>
+      <p className="muted small">The UPI ID makes a "scan to pay" code. QuickQuotation can't see these payments; check them in your bank account.</p>
+      <ErrorText error={save.error} />
+      {saved && <p className="success">Saved. New PDFs use these details. Make a preview and scan the code to check it.</p>}
+      {info.can_edit_payment && <div className="actions"><button className="primary" type="submit" disabled={locked || save.isPending}>Save payment details</button></div>}
     </form>
   );
 }

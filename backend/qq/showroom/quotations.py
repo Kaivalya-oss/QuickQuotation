@@ -372,9 +372,9 @@ async def pdf(quotation_id: uuid.UUID, ctx: Ctx = Depends(business(*ALL_ROLES)))
     if quote.status == "DRAFT":
         from qq.showroom.branding import presentation_for
         from qq.showroom.pdf import render_quotation
-        from qq.showroom.quotation_service import identifying
+        from qq.showroom.quotation_service import document_people
 
-        data = render_quotation(await commercial_state(ctx, quote), await identifying(ctx, quote.customer_id),
+        data = render_quotation(await commercial_state(ctx, quote), await document_people(ctx, quote),
                                 await presentation_for(ctx), ctx.caller.tenant_id)
         filename = f"{quote.quotation_number}-draft.pdf"
         await ctx.db.rollback()

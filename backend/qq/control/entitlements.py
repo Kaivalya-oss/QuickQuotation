@@ -49,7 +49,7 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("comm.whatsapp", Kind.RESTRICTED, "Send quotations by WhatsApp"),
     Feature("comm.email", Kind.RESTRICTED, "Send quotations by email"),
     # Intermediate and Advanced content.
-    Feature("pdf.advanced_branding", Kind.RESTRICTED, "PDFs with your footer text and signature"),
+    Feature("pdf.advanced_branding", Kind.RESTRICTED, "PDFs with your footer text, signature, banner, social links and payment QR"),
     Feature("pdf.custom_template", Kind.RESTRICTED, "Custom PDF template", available=False),
     Feature("reminders.configurable", Kind.RESTRICTED, "Configurable reminder intervals", available=False),
     Feature("reminders.customer", Kind.RESTRICTED, "Automatic email reminders to customers"),

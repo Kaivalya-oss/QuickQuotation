@@ -3,7 +3,8 @@ verified legal identity), never from live rows, and with no network access.
 
 Presets (PROVISIONAL, see qq/showroom/branding.py): STANDARD (accent-coloured title), BOLD (title on a solid
 accent band), MINIMAL (dark text, light rules), PRICE_FIRST (the final price in a large box at the top, then how
-it adds up) and PHONE (a narrow page that reads well on a phone, for quotations sent over WhatsApp).
+it adds up), PHONE (a narrow page that reads well on a phone, for quotations sent over WhatsApp) and DEALER (a full
+form with a banner, boxes, payment details and signatures; see pdf_dealer.py).
 """
 import hashlib
 import logging
@@ -39,8 +40,8 @@ def _p(text: str, style) -> Paragraph:
     return Paragraph(escape(text or "").replace("\n", "<br/>"), style)
 
 
-def _logo(presentation: dict, tenant_id: uuid.UUID, max_width: float = 60 * mm) -> Image | None:
-    logo = presentation.get("logo")
+def _image(logo: dict | None, tenant_id: uuid.UUID, max_width: float, height: float) -> Image | None:
+    """A stored logo or banner, as large as fits the given width and height."""
     if not logo:
         return None
     from qq.storage import object_store
@@ -48,14 +49,17 @@ def _logo(presentation: dict, tenant_id: uuid.UUID, max_width: float = 60 * mm) 
     try:
         data = object_store().get(logo["key"], tenant_id)
     except OSError:
-        log.warning("Logo file missing; rendering without it")
+        log.warning("Image file missing; rendering without it")
         return None
     if hashlib.sha256(data).hexdigest() != logo["sha256"]:
-        log.warning("Logo failed its integrity check; rendering without it")
+        log.warning("Image failed its integrity check; rendering without it")
         return None
-    height = 18 * mm
     width = min(height * logo["width"] / max(logo["height"], 1), max_width)
     return Image(BytesIO(data), width=width, height=width * logo["height"] / max(logo["width"], 1))
+
+
+def _logo(presentation: dict, tenant_id: uuid.UUID, max_width: float = 60 * mm) -> Image | None:
+    return _image(presentation.get("logo"), tenant_id, max_width, 18 * mm)
 
 
 def _identity_lines(identity: dict | None) -> list[str]:
@@ -79,6 +83,9 @@ def render_quotation(state: dict, customer: dict, presentation: dict, tenant_id:
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm,
                             bottomMargin=14 * mm, title=f"Quotation {state['quotation_number']}",
                             author=presentation.get("showroom_name", ""), creator="QuickQuotation")
+    if preset == "DEALER":
+        from qq.showroom.pdf_dealer import render_dealer
+        return render_dealer(state, customer, presentation, tenant_id)
     if preset in ("PRICE_FIRST", "PHONE"):
         render = _price_first if preset == "PRICE_FIRST" else _phone
         return render(state, customer, presentation, tenant_id, branding, accent)
