@@ -153,8 +153,8 @@ function Messaging() {
       <h2>This month's allowance</h2>
       <table>
         <thead><tr><th>Channel</th><th className="num">Sent</th><th className="num">Sending</th><th className="num">Left</th><th>Resets</th></tr></thead>
-        <tbody>{(["email", "whatsapp"] as const).map((c) => (
-          <tr key={c}><td>{c === "email" ? "Email" : "WhatsApp"}{!u.data[c].included && <span className="muted small"> (not in plan)</span>}</td>
+        <tbody>{(["email"] as const).map((c) => (
+          <tr key={c}><td>Email{!u.data[c].included && <span className="muted small"> (not in plan)</span>}</td>
             <td className="num">{u.data[c].consumed}</td><td className="num">{u.data[c].reserved}</td>
             <td className="num">{u.data[c].remaining} of {u.data[c].limit}</td><td>{day(u.data[c].resets_at)}</td></tr>
         ))}</tbody>

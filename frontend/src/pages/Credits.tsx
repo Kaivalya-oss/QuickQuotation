@@ -26,7 +26,8 @@ export function Credits() {
   const n = Number(count);
   const valid = Number.isInteger(n) && n >= 1 && n <= MOST;
   const total = d.price && valid ? times(d.price, n) : null;
-  const channels = (["email", "whatsapp"] as const).filter((c) => d.channels[c].included);
+  const channels = (["email"] as const) // WhatsApp joins once Meta sending is ready
+    .filter((c) => d.channels[c].included);
 
   return (
     <div className="stack">
@@ -38,7 +39,7 @@ export function Credits() {
           {channels.length === 0 && <p className="muted">Your plan doesn't include sending messages.</p>}
           {channels.map((c) => {
             const ch = d.channels[c];
-            return <Meter key={c} label={c === "email" ? "Email" : "WhatsApp"} limit={ch.limit} forecast={ch.forecast}
+            return <Meter key={c} label="Email" limit={ch.limit} forecast={ch.forecast}
               used={ch.consumed + ch.reserved - ch.on_credit} />;
           })}
           {channels[0] && <p className="muted small">Comes with your plan and starts again on {day(d.channels[channels[0]].resets_at)}. Unused messages don't carry over.</p>}
@@ -46,7 +47,7 @@ export function Credits() {
         <section className="card">
           <h2>Extra credits</h2>
           <p><span className="tile-value">{d.credits_left.toLocaleString("en-IN")}</span> <span className="muted">left</span></p>
-          <p className="muted small">1 credit sends 1 message, WhatsApp or email. Credits are only used once the allowance runs out, and they don't expire.
+          <p className="muted small">1 credit sends 1 email. Credits are only used once the allowance runs out, and they don't expire.
             Automatic reminders to customers never use them.</p>
           {d.price && d.online_payments && channels.length > 0 ? (
             <form className="stack" onSubmit={(e) => { e.preventDefault(); if (total) pay.start({ credits: n, amount: total }); }}>

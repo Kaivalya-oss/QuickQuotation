@@ -10,10 +10,13 @@ One small Amazon Lightsail server in Mumbai runs everything. `example.in` below 
 
 ## Before you start
 
-- [ ] The web address is bought and its ID check is done.
+- [ ] The web address is ready: bought, or a free one from [DuckDNS](https://www.duckdns.org) such as
+      `quickquotation.duckdns.org`.
 - [ ] The Amazon account is open, with two-step sign-in switched on.
-- [ ] Amazon SES (email) has verified your web address **and** approved sending to anyone ("production access"). The
-      request text is in [amazon-email-request.md](amazon-email-request.md). Do this first: approval can take a day or more.
+- [ ] A Gmail account sends the emails. In its Google account, switch on 2-Step Verification, then make an **app
+      password** (myaccount.google.com/apppasswords). You type it into the server yourself in step 5. Gmail allows
+      about 500 emails a day. With a bought web address you can move to Amazon's email service later
+      ([amazon-email-request.md](amazon-email-request.md)).
 
 ## 1. Create the server (you, about 10 minutes)
 
@@ -34,7 +37,9 @@ On the [Lightsail page](https://lightsail.aws.amazon.com):
 
 ## 3. Point the web address at the server (you, about 5 minutes)
 
-Where you bought the address, add four **A** records, all with the server's static IP. Add no AAAA records.
+With DuckDNS, type the server's static IP into **current ip** and press **update ip**. That covers `app` and `admin` too.
+
+With a bought address, go to where you bought it and add four **A** records, all with the server's static IP. Add no AAAA records.
 
 | Name | Type |
 |---|---|

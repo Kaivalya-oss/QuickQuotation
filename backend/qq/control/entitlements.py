@@ -46,7 +46,7 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("reminders.in_app", Kind.CORE, "In-app follow-up reminders", True),
     Feature("reports.salesperson_activity", Kind.CORE, "Salesperson activity reports", True),
     # Sharing: granted per plan, with monthly allowances.
-    Feature("comm.whatsapp", Kind.RESTRICTED, "Send quotations by WhatsApp"),
+    Feature("comm.whatsapp", Kind.RESTRICTED, "Send quotations by WhatsApp", available=False),
     Feature("comm.email", Kind.RESTRICTED, "Send quotations by email"),
     # Intermediate and Advanced content.
     Feature("pdf.advanced_branding", Kind.RESTRICTED, "PDFs with your footer text and signature"),
@@ -67,7 +67,7 @@ CATALOGUE: dict[str, Feature] = {f.key: f for f in (
     Feature("support.priority", Kind.RESTRICTED, "Priority support"),
     # Limits.
     Feature("team.max_staff", Kind.LIMIT, "Staff (Heads of Sales and Salespersons)", 5, 10_000),
-    Feature("comm.whatsapp_monthly_messages", Kind.LIMIT, "WhatsApp messages per month", 0),
+    Feature("comm.whatsapp_monthly_messages", Kind.LIMIT, "WhatsApp messages per month", 0, available=False),
     Feature("comm.email_monthly_messages", Kind.LIMIT, "Quotation emails per month", 0),
 )}
 

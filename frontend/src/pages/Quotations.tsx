@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Page } from "../api/client";
 import type { Accessory, Customer, Offer, Quotation, QuotationLead } from "../api/types";
 import { day, rupees } from "../components/format";
-import { Empty, ErrorText, PageHeader, Pager, Status } from "../components/ui";
+import { Empty, ErrorText, PageHeader, Pager, Status, printPdf } from "../components/ui";
 
 import { SOURCES } from "../components/source";
 import { UrgencySelect } from "../components/urgency";
@@ -23,6 +23,9 @@ export function Quotations() {
     queryFn: () => api<Page<Quotation>>(`/api/v1/quotations?page=${page}&page_size=20${status ? `&status=${status}` : ""}` +
       `&search=${encodeURIComponent(search)}`),
   });
+  const print = useMutation({
+    mutationFn: async (id: string) => printPdf(await api<Response>(`/api/v1/quotations/${id}/pdf`, { raw: true })),
+  });
   return (
     <div className="stack">
       <PageHeader title="Quotations">
@@ -40,7 +43,7 @@ export function Quotations() {
         {list.data?.items.length ? (
           <table>
             <thead><tr><th>Number</th><th>Customer</th><th>Vehicle</th><th className="num">Final price</th>
-              <th>Status</th><th>Created</th></tr></thead>
+              <th>Status</th><th>Created</th><th /></tr></thead>
             <tbody>
               {list.data.items.map((q) => (
                 <tr key={q.id} className="clickable" onClick={() => navigate(`/quotations/${q.id}`)}>
@@ -48,12 +51,14 @@ export function Quotations() {
                   <td>{q.primary.vehicle}{q.comparison && <span className="muted small"> vs {q.comparison.vehicle}</span>}</td>
                   <td className="num">{rupees(q.primary.final_price)}</td>
                   <td><Status value={q.status} /></td><td>{day(q.created_at)}</td>
+                  <td>{!q.customer.deleted && <button className="link" disabled={print.isPending} aria-label={`Print ${q.number}`}
+                    onClick={(e) => { e.stopPropagation(); print.mutate(q.id); }}>Print</button>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : <Empty>{list.isLoading ? "Loading…" : "No quotations yet."}</Empty>}
-        <ErrorText error={list.error} />
+        <ErrorText error={list.error ?? print.error} />
         {list.data && <Pager page={page} pages={list.data.pages} onPage={setPage} />}
       </section>
     </div>

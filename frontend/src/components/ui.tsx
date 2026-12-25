@@ -181,6 +181,26 @@ export async function openPdf(res: Response) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+let printFrame: HTMLIFrameElement | null = null;
+
+/** Opens the print window for a PDF the API returned. Phones can't print from inside a page, so there it opens in a new tab. */
+export async function printPdf(res: Response) {
+  if (window.matchMedia("(pointer: coarse)").matches) return openPdf(res);
+  const url = URL.createObjectURL(await res.blob());
+  if (printFrame) { URL.revokeObjectURL(printFrame.src); printFrame.remove(); }
+  const frame = printFrame = document.createElement("iframe"); // kept until the next print: removing it closes the print window
+  frame.title = "Quotation to print";
+  frame.style.cssText = "position:fixed;width:1px;height:1px;right:0;bottom:0;border:0;opacity:0;pointer-events:none";
+  frame.onload = () => {
+    try {
+      frame.contentWindow!.focus();
+      frame.contentWindow!.print();
+    } catch { window.open(url, "_blank", "noopener"); } // the browser won't print from here: show the PDF instead
+  };
+  frame.src = url;
+  document.body.append(frame);
+}
+
 export const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
 /** Local date-time input value (IST shown by the browser's own zone) <-> ISO with offset. */

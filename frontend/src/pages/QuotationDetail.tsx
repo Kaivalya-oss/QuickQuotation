@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import type { HistoryEvent, Message, Quotation, QuotationDocument, QuotationLead, QuotationOption, QuotationStatus } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { day, rupees, titleCase, when } from "../components/format";
-import { Empty, ErrorText, Modal, PageHeader, Status, download, newKey, openPdf } from "../components/ui";
+import { Empty, ErrorText, Modal, PageHeader, Status, download, newKey, openPdf, printPdf } from "../components/ui";
 
 // What a quotation can become next (the server checks the same rules).
 const NEXT: Record<QuotationStatus, QuotationStatus[]> = {
@@ -24,7 +24,7 @@ export function QuotationDetail() {
   // Just created: say which lead it went to and what was booked.
   const justMade = (useLocation().state as { lead?: QuotationLead } | null)?.lead;
   const [tab, setTab] = useState<"pricing" | "history" | "documents" | "messages">("pricing");
-  const [dialog, setDialog] = useState<"discounts" | "email" | "whatsapp" | null>(null);
+  const [dialog, setDialog] = useState<"discounts" | "email" | null>(null);
   const q = useQuery({ queryKey: ["quotation", id], queryFn: () => api<Quotation>(`/api/v1/quotations/${id}`) });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["quotation", id] });
@@ -38,7 +38,7 @@ export function QuotationDetail() {
     onSettled: refresh,
   });
   const pdf = useMutation({
-    mutationFn: async () => openPdf(await api<Response>(`/api/v1/quotations/${id}/pdf`, { raw: true })),
+    mutationFn: async (show: typeof openPdf) => show(await api<Response>(`/api/v1/quotations/${id}/pdf`, { raw: true })),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["quotation-extra", id] }),
   });
 
@@ -56,11 +56,11 @@ export function QuotationDetail() {
     <div className="stack">
       <PageHeader title={quote.number}>
         <Status value={quote.status} />
-        {!gone && <button onClick={() => pdf.mutate()} disabled={pdf.isPending}>{quote.status === "DRAFT" ? "Preview PDF" : "Print / PDF"}</button>}
-        {canChange && sendable && <>
-          <button onClick={() => setDialog("email")}>Send by email</button>
-          <button onClick={() => setDialog("whatsapp")}>Send on WhatsApp</button>
+        {!gone && <>
+          <button onClick={() => pdf.mutate(printPdf)} disabled={pdf.isPending}>Print</button>
+          <button onClick={() => pdf.mutate(openPdf)} disabled={pdf.isPending}>Open PDF</button>
         </>}
+        {canChange && sendable && <button onClick={() => setDialog("email")}>Send by email</button>}
         {canChange && editable && <button onClick={() => setDialog("discounts")}>Change discounts</button>}
         {canChange && NEXT[quote.status].map((s) => (
           <button key={s} className={s === "ISSUED" ? "primary" : s === "CANCELLED" ? "danger" : ""}
@@ -105,9 +105,7 @@ export function QuotationDetail() {
       <button className="link" onClick={() => navigate("/quotations")}>← All quotations</button>
 
       {dialog === "discounts" && <DiscountDialog quote={quote} onClose={() => setDialog(null)} onDone={refresh} />}
-      {(dialog === "email" || dialog === "whatsapp") && (
-        <SendDialog quote={quote} channel={dialog} onClose={() => setDialog(null)} onDone={refresh} />
-      )}
+      {dialog === "email" && <SendDialog quote={quote} channel="email" onClose={() => setDialog(null)} onDone={refresh} />}
     </div>
   );
 }
@@ -273,6 +271,7 @@ function DiscountDialog({ quote, onClose, onDone }: { quote: Quotation; onClose:
   );
 }
 
+// WhatsApp isn't offered until Meta sending is ready; add its button back in QuotationDetail then.
 function SendDialog({ quote, channel, onClose, onDone }: {
   quote: Quotation; channel: "email" | "whatsapp"; onClose: () => void; onDone: () => void;
 }) {

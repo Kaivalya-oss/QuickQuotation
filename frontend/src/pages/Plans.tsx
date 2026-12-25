@@ -112,7 +112,7 @@ export function Plans() {
               {before && <p className="muted small">Everything in {before.name}, plus:</p>}
               <ul className="plain">
                 {ready.map((f) => <li key={f.key}>✓ {f.label}</li>)}
-                {d.features.filter((f) => f.kind === "LIMIT").map((f) => (
+                {d.features.filter((f) => f.kind === "LIMIT" && f.available).map((f) => (
                   <li key={f.key}>✓ {f.label}: <strong>{Number(p.values[f.key]).toLocaleString("en-IN")}</strong></li>))}
               </ul>
               {soon.length > 0 && <><p className="muted small">Coming soon:</p>

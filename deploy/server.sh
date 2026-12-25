@@ -151,11 +151,13 @@ configure() {
   say "Settings (press Enter to keep the value in brackets)"
   ask DOMAIN "Your web address, without www (example.in)" '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]+$'
   ask CONTACT_EMAIL "Your own email, for server warnings" '^[^ @]+@[^ @]+\.[^ @]+$'
-  ask EMAIL_SMTP_HOST "Email server" '^[a-zA-Z0-9.-]+$' email-smtp.ap-south-1.amazonaws.com
+  ask EMAIL_SMTP_HOST "Email server" '^[a-zA-Z0-9.-]+$' smtp.gmail.com
   ask EMAIL_SMTP_PORT "Email server port" '^[0-9]+$' 587
-  ask EMAIL_SMTP_USER "Email user name (from Amazon SES, 'SMTP settings')"
-  ask_secret EMAIL_API_KEY "Email password (from the same place)"
-  ask EMAIL_FROM_ADDRESS "Send emails from" '^[^<>@]+<[^ @]+@[^ @]+\.[^ @]+>$' "QuickQuotation <no-reply@$(value DOMAIN)>"
+  ask EMAIL_SMTP_USER "Email user name (for Gmail, your full Gmail address)"
+  ask_secret EMAIL_API_KEY "Email password (for Gmail, the 16-letter app password, not your normal one)"
+  local sender; sender="$(value EMAIL_SMTP_USER)"  # Gmail only sends from its own address
+  [[ "$sender" == *@* ]] || sender="no-reply@$(value DOMAIN)"
+  ask EMAIL_FROM_ADDRESS "Send emails from" '^[^<>@]+<[^ @]+@[^ @]+\.[^ @]+>$' "QuickQuotation <$sender>"
   ask_backup_place
   ask BACKUP_KEEP_DAYS "Keep backups for how many days (7 to 99)" '^([7-9]|[1-9][0-9])$' 30
   make_secrets
