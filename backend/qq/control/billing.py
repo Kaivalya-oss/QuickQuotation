@@ -11,7 +11,7 @@ midnight IST on the payment date; paying while ACTIVE extends the current period
 """
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,8 @@ from qq.security import now
 
 OVERDUE_DAYS = 3
 GRACE_DAYS = 7
+# Months sold together, and the discount (%) for paying for them all at once (decided 2026-12-25).
+TERMS = {1: 0, 3: 5, 6: 15, 12: 25}
 IST = timedelta(hours=5, minutes=30)
 
 
@@ -41,6 +43,17 @@ def add_months(start: datetime, months: int) -> datetime:
     y, m = d.year + y, m + 1
     last = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)).day
     return ist_midnight(date(y, m, min(d.day, last)))
+
+
+def term_price(monthly: Decimal, months: int) -> Decimal:
+    """What `months` cost when paid together. Lengths that aren't in TERMS get no discount."""
+    return (monthly * months * (100 - TERMS.get(months, 0)) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+def terms_of(monthly: Decimal) -> list[dict]:
+    """The lengths on offer at this monthly price, for the pages that sell or record them."""
+    return [{"months": n, "discount_percent": percent, "amount": f"{term_price(monthly, n):.2f}",
+             "saving": f"{monthly * n - term_price(monthly, n):.2f}"} for n, percent in TERMS.items()]
 
 
 def grace_starts(sub: Subscription) -> datetime:
@@ -87,7 +100,7 @@ def record_payment(session: AsyncSession, tenant: Tenant, sub: Subscription, pla
     Call with the subscription row locked. Without an admin_id it was paid online, at the price of the day it was
     ordered, so the amount isn't compared with today's price."""
     actor = f"admin:{admin_id}" if admin_id else "online"
-    expected = (plan.price * months).quantize(Decimal("0.01"))
+    expected = term_price(plan.price, months)
     if admin_id and amount != expected and not (override_reason and override_reason.strip()):
         raise AppError("AMOUNT_MISMATCH", f"{plan.name} for {months} month(s) is Rs {expected}. Give a reason to "
                                           "record a different amount.", 422,

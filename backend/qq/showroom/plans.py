@@ -4,12 +4,13 @@ Admin decides. Open even when the showroom is read-only: that is when someone mo
 import uuid
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control.audit import audit
+from qq.control.billing import TERMS, term_price, terms_of
 from qq.control.db import control_session
 from qq.control.entitlements import CATALOGUE, Kind, never_paid
 from qq.control.models import Plan, PlanChangeRequest, PlanEntitlement, PlanSwitch, Subscription, Tenant
@@ -24,7 +25,15 @@ router = APIRouter(prefix="/plans", tags=["plans"])
 
 class PlanRequestIn(BaseModel):
     plan_code: str = Field(max_length=40)
+    months: int = 1
     note: str | None = Field(None, max_length=1000)
+
+    @field_validator("months")
+    @classmethod
+    def on_offer(cls, months: int) -> int:
+        if months not in TERMS:
+            raise ValueError("Plans are sold for 1, 3, 6 or 12 months")
+        return months
 
 
 class SwitchIn(BaseModel):
@@ -73,7 +82,7 @@ async def plans(caller: Caller = Depends(require_roles(OWNER)), session: AsyncSe
         "features": [{"key": f.key, "label": f.label, "kind": f.kind.value, "available": f.available}
                      for f in CATALOGUE.values()],
         "plans": [{"code": p.code, "name": p.name, "price": f"{p.price:.2f}", "currency": p.currency,
-                   "description": p.description, **(action(p) if online else {}),
+                   "description": p.description, "terms": terms_of(p.price), **(action(p) if online else {}),
                    "values": {f.key: True if f.kind == Kind.CORE else grants[p.code].get(f.key, f.base)
                               for f in CATALOGUE.values()}} for p in offered]})
 
@@ -89,8 +98,11 @@ async def ask(body: PlanRequestIn, caller: Caller = Depends(require_roles(OWNER)
     # Asking for the plan one is already down for makes sense before paying, or after the subscription ended.
     if sub is not None and sub.plan_code == plan.code and sub.status in ("ACTIVE", "PAST_DUE", "GRACE"):
         raise conflict(f"You're already on the {plan.name} plan.", "SAME_PLAN")
+    note = (body.note or "").strip()
+    if body.months > 1:  # the Platform Admin sees this first, with the price the Owner was shown
+        note = f"For {body.months} months: Rs {term_price(plan.price, body.months):.2f}. {note}".strip()
     req = PlanChangeRequest(tenant_id=caller.tenant_id, from_plan=sub.plan_code if sub else None, to_plan=plan.code,
-                            note=(body.note or "").strip() or None, requested_by=caller.membership_id)
+                            note=note or None, requested_by=caller.membership_id)
     session.add(req)
     try:
         await session.flush()

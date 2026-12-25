@@ -585,10 +585,10 @@ Every endpoint the two API processes serve, read from the code on 20 Dec 2026 (1
 | `GET` | `/api/v1/showroom/subscription` | Owner | The showroom's plan, status, paid period and trial end. |
 | `GET` | `/api/v1/showroom/tenants/current/setup-status` | All | Whether the showroom's database is ready. |
 | `GET` | `/api/v1/showroom/tenants/current/database/health` | Owner, Head of Sales | Database health check for managers. |
-| `GET` | `/api/v1/showroom/plans` | Owner | Plans on offer. With online payments on, each says what choosing it means today (pay, add months, move up, move down later) and what it costs. |
+| `GET` | `/api/v1/showroom/plans` | Owner | Plans on offer. With online payments on, each says what choosing it means today (pay, add months, move up, move down later) and what it costs. `terms` prices 1, 3, 6 and 12 months paid together (0, 5, 15 and 25% off). |
 | `POST` | `/api/v1/showroom/plans/switch` | Owner | Moves to a cheaper plan when the paid period ends; nothing to pay now. |
 | `DELETE` | `/api/v1/showroom/plans/switch` | Owner | Cancels that move, unless months on the new plan are already paid for. |
-| `POST` | `/api/v1/showroom/plans/requests` | Owner | Asks the Platform Admin for a plan change. |
+| `POST` | `/api/v1/showroom/plans/requests` | Owner | Asks the Platform Admin for a plan change, for 1, 3, 6 or 12 `months`. |
 | `POST` | `/api/v1/showroom/plans/requests/{request_id}/withdraw` | Owner | Withdraws a pending plan-change request. |
 
 ### Online payments and message credits

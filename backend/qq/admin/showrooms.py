@@ -15,6 +15,7 @@ from qq import mail
 from qq.types import Moment, Text
 from qq.admin.auth import AdminContext, current_admin
 from qq.control.audit import audit
+from qq.control.billing import terms_of
 from qq.control.db import control_session
 from qq.control.entitlements import CATALOGUE, Kind, never_paid, resolve, validate_grants
 from qq.control.models import (Plan, PlanEntitlement, PlanSwitch, PlatformAuditLog, Subscription, SubscriptionEvent, Tenant,
@@ -102,7 +103,7 @@ async def find_plan(session: AsyncSession, code: str) -> Plan:
 
 
 def _plan_dict(p: Plan) -> dict:
-    return {"code": p.code, "name": p.name, "price": f"{p.price:.2f}", "currency": p.currency,
+    return {"code": p.code, "name": p.name, "price": f"{p.price:.2f}", "terms": terms_of(p.price), "currency": p.currency,
             "description": p.description, "is_active": p.is_active}
 
 

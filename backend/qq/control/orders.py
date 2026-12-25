@@ -1,6 +1,6 @@
 """What an Owner can pay for online, and what a payment does once the provider confirms it.
 
-    not paid up (trial, overdue, ended)   any plan, 1 to 12 months; it starts straight away
+    not paid up (trial, overdue, ended)   any plan, for 1, 3, 6 or 12 months (billing.TERMS); it starts straight away
     paid up, same plan                    more months, added to the end
     paid up, dearer plan                  the price difference for the days left; it changes straight away
     paid up, cheaper plan                 nothing to pay; it changes when the paid period ends (plan_switches)
@@ -45,8 +45,8 @@ def upgrade_price(old: Decimal, new: Decimal, period_end: datetime, at: datetime
 @dataclass(frozen=True)
 class Choice:
     """What choosing a plan means today: PAY, RENEW, UPGRADE, SWITCH (at the paid
-    period end), CURRENT (on it until then) or BLOCKED (cancel the waiting change first). `amount` is per month, or in
-    all for an upgrade."""
+    period end), CURRENT (on it until then) or BLOCKED (cancel the waiting change first). `amount` is for one
+    month, or in all for an upgrade."""
     action: str
     amount: Decimal | None = None
 

@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from qq.control.audit import audit
+from qq.control.billing import TERMS, term_price
 from qq.control.credits import credit_price, forecast
 from qq.control.db import control_session
 from qq.control.entitlements import resolve
@@ -44,6 +45,8 @@ class OrderIn(BaseModel):
     def one_thing(self):
         if (self.plan_code is None) == (self.credits is None):
             raise ValueError("Choose a plan or a number of credits")
+        if self.months not in TERMS:
+            raise ValueError("Plans are sold for 1, 3, 6 or 12 months")
         return self
 
 
@@ -64,7 +67,7 @@ async def _plan_order(session: AsyncSession, caller: Caller, body: OrderIn) -> d
     c = choice(sub, current, await session.get(PlanSwitch, caller.tenant_id), plan, now())
     if c.action in ("PAY", "RENEW"):
         return {"kind": "PLAN", "plan_code": plan.code, "months": body.months, "currency": plan.currency,
-                "amount": plan.price * body.months}
+                "amount": term_price(plan.price, body.months)}
     if c.action == "UPGRADE":
         return {"kind": "UPGRADE", "plan_code": plan.code, "from_plan": sub.plan_code, "currency": plan.currency,
                 "from_period_end": sub.current_period_end, "amount": c.amount}

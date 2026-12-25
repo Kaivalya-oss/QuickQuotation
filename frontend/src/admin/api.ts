@@ -1,5 +1,6 @@
 // The Platform Admin's own API client: admin refresh endpoint and its own storage key, so an admin session and a
 // showroom session in the same browser never touch each other.
+import type { Term } from "../components/terms";
 import { createClient } from "../api/client";
 
 export const A = "/api/v1/admin";
@@ -38,6 +39,7 @@ export interface ShowroomSummary {
 }
 
 export interface Plan {
+  terms: Term[];
   code: string;
   name: string;
   price: string;

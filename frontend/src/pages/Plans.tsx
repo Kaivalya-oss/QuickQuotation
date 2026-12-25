@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
 import { day, rupees } from "../components/format";
-import { times, usePayment } from "../components/payment";
+import { usePayment } from "../components/payment";
+import { TermSelect, type Term } from "../components/terms";
 import { ErrorText, Modal, PageHeader } from "../components/ui";
 
 /** What choosing a plan means today; the server decides (control/orders.py). Absent while online payments are off. */
 type Action = "PAY" | "RENEW" | "UPGRADE" | "SWITCH" | "CURRENT" | "BLOCKED";
-interface PlanOffer { code: string; name: string; price: string; description: string | null; values: Record<string, boolean | number>;
+interface PlanOffer { code: string; name: string; price: string; terms: Term[]; description: string | null; values: Record<string, boolean | number>;
   action?: Action; amount?: string | null }
 interface PlanRequest { id: string; from_plan: string | null; to_plan: string; status: string; decided_reason: string | null; created_at: string }
 interface PlansView {
@@ -33,7 +34,7 @@ export function Plans() {
     .forEach((k) => qc.invalidateQueries({ queryKey: [k] })));
   const refresh = () => qc.invalidateQueries({ queryKey: ["plans"] });
   const ask = useMutation({
-    mutationFn: () => api("/api/v1/showroom/plans/requests", { body: { plan_code: asking!.code, note: note.trim() || null } }),
+    mutationFn: () => api("/api/v1/showroom/plans/requests", { body: { plan_code: asking!.code, months, note: note.trim() || null } }),
     onSuccess: () => { setAsking(null); setNote(""); refresh(); },
   });
   const withdraw = useMutation({
@@ -50,10 +51,11 @@ export function Plans() {
   const d = q.data;
   if (!d) return q.isLoading ? <p className="muted">Loading…</p> : <ErrorText error={q.error} />;
   const nameOf = (code: string | null) => d.plans.find((p) => p.code === code)?.name ?? code ?? "no plan";
+  const offers = (d.plans[0]?.terms ?? []).filter((t) => t.discount_percent > 0);
   const pending = d.request?.status === "PENDING" ? d.request : null;
   const choose = (p: PlanOffer) => { switchLater.reset(); setMonths(1); setChoosing(p); };
   const monthly = choosing?.action === "PAY" || choosing?.action === "RENEW";
-  const total = !choosing ? "0" : monthly ? times(choosing.price, months) : choosing.amount ?? "0";
+  const total = !choosing ? "0" : monthly ? choosing.terms.find((t) => t.months === months)!.amount : choosing.amount ?? "0";
   const confirmChoice = () => {
     if (choosing!.action === "SWITCH") return switchLater.mutate(choosing!.code);
     pay.start({ plan_code: choosing!.code, months, amount: total });
@@ -61,7 +63,7 @@ export function Plans() {
   };
   const button = (p: PlanOffer, i: number) => {
     if (!d.online_payments || !p.action)
-      return <button className={i > 0 ? "primary" : ""} disabled={!!pending} onClick={() => { ask.reset(); setAsking(p); }}>Ask for {p.name}</button>;
+      return <button className={i > 0 ? "primary" : ""} disabled={!!pending} onClick={() => { ask.reset(); setMonths(1); setAsking(p); }}>Ask for {p.name}</button>;
     if (p.action === "CURRENT") return null;
     if (p.action === "BLOCKED") return <p className="muted small">Cancel the change above to choose this.</p>;
     const label = { PAY: `Choose ${p.name}`, RENEW: "Add months", UPGRADE: `Move up · ${rupees(p.amount)} now`, SWITCH: "Move down later" }[p.action];
@@ -95,6 +97,7 @@ export function Plans() {
         <div className="card notice warn"><span>Your request for the {nameOf(d.request.to_plan)} plan was declined: {d.request.decided_reason}</span></div>
       )}
       <ErrorText error={withdraw.error} />
+      {offers.length > 0 && <p>Pay for longer at once and save: {offers.map((t) => `${t.discount_percent}% for ${t.months === 12 ? "a year" : `${t.months} months`}`).join(", ")}.</p>}
       <div className="plan-grid">
         {d.plans.map((p, i) => {
           const current = p.code === d.current_plan && d.paid;
@@ -126,11 +129,7 @@ export function Plans() {
           title={{ PAY: choosing.name, RENEW: `Add months of ${choosing.name}`, UPGRADE: `Move up to ${choosing.name}`, SWITCH: `Move down to ${choosing.name}`,
             CURRENT: "", BLOCKED: "" }[choosing.action!]}
           submitLabel={choosing.action === "SWITCH" ? "Move down later" : `Pay ${rupees(total)}`}>
-          {monthly && (
-            <label>How long
-              <select value={months} onChange={(e) => setMonths(Number(e.target.value))}>
-                {[1, 2, 3, 6, 12].map((m) => <option key={m} value={m}>{m === 1 ? "1 month" : `${m} months`} · {rupees(times(choosing.price, m))}</option>)}
-              </select></label>)}
+          {monthly && <TermSelect terms={choosing.terms} value={months} onChange={setMonths} />}
           {choosing.action === "PAY" && <p>It starts as soon as the payment goes through. It doesn't renew by itself: we'll remind you before it ends.</p>}
           {choosing.action === "RENEW" && <p>Added after {day(d.paid_until)}, so no paid days are lost.</p>}
           {choosing.action === "UPGRADE" && <p>You pay only the difference for the days left until {day(d.paid_until)}. The new plan starts as soon as
@@ -143,6 +142,7 @@ export function Plans() {
       {asking && (
         <Modal open submitLabel="Send request" title={`Ask for the ${asking.name} plan`} onClose={() => setAsking(null)} busy={ask.isPending} onSubmit={() => ask.mutate()}>
           <p>{asking.name} is {rupees(asking.price)} a month. Nothing changes or is charged now: we'll contact you about payment first.</p>
+          <TermSelect terms={asking.terms} value={months} onChange={setMonths} />
           <label>Anything we should know? (optional)
             <textarea rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></label>
           <ErrorText error={ask.error} />

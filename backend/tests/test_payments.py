@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from qq import mail
 from qq import payments as gateway
-from qq.control.billing import add_months, ist_date, ist_midnight
+from qq.control.billing import add_months, ist_date, ist_midnight, term_price
 from qq.control.db import control_sessionmaker
 from qq.control.models import OnlineOrder, Subscription, SubscriptionPayment
 from qq.control.orders import upgrade_price
@@ -64,7 +64,7 @@ async def test_an_owner_on_trial_pays_and_is_live(admin, showroom):
     code = await plan(admin, s.tok, {}, price="1500.00")
     offer = (await offers(showroom, s))["by"][code]
     assert (offer["action"], offer["amount"]) == ("PAY", "1500.00")
-    r = await order(showroom, s.owner, plan_code=code, months=2, amount="3000.00")
+    r = await order(showroom, s.owner, plan_code=code, months=3, amount="4275.00")
     o = r.json()["data"]
     # Nothing happens until the provider says it was paid, however often the browser asks.
     await showroom.post(f"{ORDERS}/{o['id']}/check", headers=H(s.owner))
@@ -75,9 +75,9 @@ async def test_an_owner_on_trial_pays_and_is_live(admin, showroom):
     sub = await sub_of(s)
     assert sub.status == "ACTIVE" and sub.plan_code == code
     start = ist_midnight(ist_date(datetime.now(timezone.utc)))
-    assert sub.current_period_end == add_months(start, 2)
+    assert sub.current_period_end == add_months(start, 3)
     payment = (await showroom.get(f"{S}/subscription", headers=H(s.owner))).json()["data"]["payments"][0]
-    assert payment["method"] == "ONLINE" and payment["amount"] == "3000.00" and payment["months"] == 2
+    assert payment["method"] == "ONLINE" and payment["amount"] == "4275.00" and payment["months"] == 3
     mail.SENT.clear()
     await subscriptions.send_queued()
     assert any("subscription active" in m.subject for m in mail.SENT)
@@ -99,13 +99,34 @@ async def test_renewing_early_adds_to_the_end(admin, showroom):
     await pay(admin, s)
     end = (await sub_of(s)).current_period_end
     assert (await offers(showroom, s))["by"][s.plan]["action"] == "RENEW"
-    await buy(showroom, s.owner, plan_code=s.plan, months=3, amount="4500.00")
+    await buy(showroom, s.owner, plan_code=s.plan, months=3, amount="4275.00")
     assert (await sub_of(s)).current_period_end == add_months(end, 3)
     # Also when the plan has been withdrawn from sale, but only for those already on it.
     r = await admin.patch(f"{A}/plans/{s.plan}", headers=H(s.tok), json={"is_active": False})
     assert r.status_code == 200, r.text
     assert (await offers(showroom, s))["by"][s.plan]["action"] == "RENEW"
     assert (await buy(showroom, s.owner, plan_code=s.plan, amount="1500.00"))["status"] == "DONE"
+
+
+async def test_longer_terms_cost_less(admin, showroom):
+    s = await billed_showroom(admin, showroom)
+    terms = (await offers(showroom, s))["by"][s.plan]["terms"]
+    assert [(t["months"], t["discount_percent"], t["amount"], t["saving"]) for t in terms] == [
+        (1, 0, "1500.00", "0.00"), (3, 5, "4275.00", "225.00"), (6, 15, "7650.00", "1350.00"), (12, 25, "13500.00", "4500.00")]
+    # Only these lengths, and only at the discounted price.
+    assert (await order(showroom, s.owner, plan_code=s.plan, months=2, amount="3000.00")).status_code == 422
+    assert (await order(showroom, s.owner, plan_code=s.plan, months=12, amount="18000.00")).status_code == 409
+    # Recorded by hand, the discounted price is the expected one.
+    r = await pay(admin, s, amount="18000.00", months=12)
+    assert r.status_code == 422 and r.json()["error"]["details"]["expected"] == "13500.00"
+    paid = (await pay(admin, s, amount="13500.00", months=12)).json()["data"]["payment"]
+    assert datetime.fromisoformat(paid["period_end"]) == add_months(datetime.fromisoformat(paid["period_start"]), 12)
+    assert term_price(Decimal("1850"), 3) == Decimal("5272.50") and term_price(Decimal("0.70"), 6) == Decimal("3.57")
+    # Asked for by request, the Platform Admin sees the length and the price.
+    other = await plan(admin, s.tok, {}, price="2000.00")
+    r = await showroom.post(f"{PLANS}/requests", headers=H(s.owner), json={"plan_code": other, "months": 6, "note": "Call me"})
+    assert r.json()["data"]["note"] == "For 6 months: Rs 10200.00. Call me"
+    assert (await showroom.post(f"{PLANS}/requests", headers=H(s.owner), json={"plan_code": other, "months": 4})).status_code == 422
 
 
 async def test_moving_up_costs_the_difference_and_is_immediate(admin, showroom):

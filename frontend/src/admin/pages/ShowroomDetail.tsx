@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { day, rupees, titleCase, when } from "../../components/format";
+import { TermSelect, type Term } from "../../components/terms";
 import { Empty, ErrorText, Modal, PageHeader, Status, SubscriptionStatus, fromInputDateTime, toInputDateTime } from "../../components/ui";
 import { A, LEGAL_FIELDS, api, type BillingView, type LegalIdentity, type ShowroomSummary } from "../api";
 import { CloseShowroom } from "./CloseShowroom";
@@ -389,7 +390,7 @@ function SubscriptionTab({ s }: { s: Overview }) {
         ))}
       </section>
 
-      {plan && <PaymentDialog open={paying} onClose={() => setPaying(false)} tenantId={s.id} price={plan.price}
+      {plan && <PaymentDialog open={paying} onClose={() => setPaying(false)} tenantId={s.id} price={plan.price} terms={plan.terms}
         planName={plan.name} onDone={refresh} />}
 
       <Modal title="End the subscription at period end" open={cancelling} onClose={() => setCancelling(false)}
@@ -406,11 +407,11 @@ function SubscriptionTab({ s }: { s: Overview }) {
   );
 }
 
-function PaymentDialog({ open, onClose, tenantId, price, planName, onDone }: {
-  open: boolean; onClose: () => void; tenantId: string; price: string; planName: string; onDone: () => void;
+function PaymentDialog({ open, onClose, tenantId, price, terms, planName, onDone }: {
+  open: boolean; onClose: () => void; tenantId: string; price: string; terms: Term[]; planName: string; onDone: () => void;
 }) {
   const [months, setMonths] = useState(1);
-  const expected = (Number(price) * months).toFixed(2);
+  const expected = terms.find((t) => t.months === months)!.amount;
   const [amount, setAmount] = useState<string | null>(null);
   const [method, setMethod] = useState("UPI");
   const [reference, setReference] = useState("");
@@ -443,11 +444,7 @@ function PaymentDialog({ open, onClose, tenantId, price, planName, onDone }: {
           yet due, the months are added to the current paid-until date; otherwise they start from the payment date.
         </p>
         <div className="grid-2">
-          <label>
-            Months
-            <input type="number" min={1} max={12} value={months}
-              onChange={(e) => setMonths(Math.max(1, Math.min(12, Number(e.target.value) || 1)))} required />
-          </label>
+          <TermSelect terms={terms} value={months} onChange={(n) => { setMonths(n); setAmount(null); }} />
           <label>
             Amount (₹)
             <input inputMode="decimal" value={shown} onChange={(e) => setAmount(e.target.value)} required
